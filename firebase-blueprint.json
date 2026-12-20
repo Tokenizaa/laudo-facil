@@ -1,0 +1,346 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil mínimo do usuário autenticado (PII isolada ao proprietário).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 180 },
+        "defaultOrgId": { "type": "string", "maxLength": 128 },
+        "orgIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Empresa ou escritório de engenharia com isolamento multi-tenant.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "cnpj": { "type": "string", "maxLength": 32 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 10 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Vínculo e papel RBAC do usuário dentro da organização.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 180 },
+        "role": { "type": "string", "enum": ["admin", "profissional", "avaliador", "perito", "revisor", "colaborador"] },
+        "status": { "type": "string", "enum": ["ativo", "suspenso"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Professional": {
+      "title": "Professional",
+      "description": "Profissional habilitado (CREA/CAU) vinculado à organização.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 140 },
+        "formation": { "type": "string", "maxLength": 120 },
+        "councilType": { "type": "string", "enum": ["CREA", "CAU", "OUTRO"] },
+        "registrationNumber": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "defaultArtRrt": { "type": "string", "maxLength": 80 },
+        "specialties": { "type": "array" },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "formation", "councilType", "registrationNumber", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Cliente PF ou PJ contratante dos serviços técnicos.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["PF", "PJ"] },
+        "name": { "type": "string", "maxLength": 180 },
+        "document": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 240 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isDemo": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "name", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "Cadastro técnico de imóvel urbano ou rural.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "enum": ["urbano", "rural"] },
+        "propertyType": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 240 },
+        "neighborhood": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 10 },
+        "matricula": { "type": "string", "maxLength": 60 },
+        "cartorio": { "type": "string", "maxLength": 140 },
+        "inscricaoImobiliaria": { "type": "string", "maxLength": 60 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "isDemo": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "propertyType", "city", "state", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TechnicalJob": {
+      "title": "TechnicalJob",
+      "description": "Trabalho técnico de avaliação, vistoria ou perícia.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 200 },
+        "modality": {
+          "type": "string",
+          "enum": ["avaliacao_urbana", "avaliacao_rural", "vistoria_constatacao", "vistoria_conformidade", "vistoria_causalidade", "exame_tecnico", "pericia"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planejamento", "campo", "analise", "revisao", "aprovado", "emitido", "retificado"]
+        },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "propertyId": { "type": "string", "maxLength": 128 },
+        "responsibleProfId": { "type": "string", "maxLength": 128 },
+        "templateId": { "type": "string", "maxLength": 100 },
+        "templateVersion": { "type": "string", "maxLength": 30 },
+        "normativeEdition": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "modality", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MarketSample": {
+      "title": "MarketSample",
+      "description": "Amostra de pesquisa de mercado vinculada a uma avaliação.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "maxLength": 160 },
+        "collectionDate": { "type": "string", "maxLength": 20 },
+        "transactionType": { "type": "string", "enum": ["oferta", "transacao"] },
+        "totalPrice": { "type": "number" },
+        "area": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "source", "totalPrice", "area", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Calculation": {
+      "title": "Calculation",
+      "description": "Memória de cálculo versionada e reproduzível de avaliação imobiliária.",
+      "type": "object",
+      "properties": {
+        "versionNumber": { "type": "number" },
+        "method": { "type": "string", "enum": ["comparativo_direto", "evolutivo", "involutivo", "capitalizacao_renda"] },
+        "modelName": { "type": "string", "maxLength": 120 },
+        "estimatedValue": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionNumber", "method", "modelName", "createdBy", "createdAt"]
+    },
+    "Inspection": {
+      "title": "Inspection",
+      "description": "Registro de vistoria técnica em campo.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 180 },
+        "inspectionDate": { "type": "string", "maxLength": 20 },
+        "syncVersion": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "syncVersion", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "Finding": {
+      "title": "Finding",
+      "description": "Ocorrência ou manifestação patológica identificada em vistoria.",
+      "type": "object",
+      "properties": {
+        "number": { "type": "number" },
+        "room": { "type": "string", "maxLength": 120 },
+        "element": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "severity": { "type": "string", "enum": ["baixa", "media", "alta", "critica"] },
+        "statementType": { "type": "string", "enum": ["constatacao", "hipotese"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["room", "element", "category", "severity", "statementType", "description", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Photo": {
+      "title": "Photo",
+      "description": "Evidência fotográfica vinculada a vistoria/laudo.",
+      "type": "object",
+      "properties": {
+        "number": { "type": "number" },
+        "room": { "type": "string", "maxLength": 120 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "dataUrl": { "type": "string", "maxLength": 350000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["room", "caption", "dataUrl", "createdBy", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Laudo ou relatório técnico associado ao trabalho.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "templateId": { "type": "string", "maxLength": 100 },
+        "templateVersion": { "type": "string", "maxLength": 30 },
+        "normativeEdition": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["rascunho", "em_revisao", "aprovado", "emitido", "retificado"] },
+        "activeVersion": { "type": "number" },
+        "locked": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "templateId", "templateVersion", "status", "activeVersion", "locked", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ReportVersion": {
+      "title": "ReportVersion",
+      "description": "Versão imutável de um laudo emitido ou retificado.",
+      "type": "object",
+      "properties": {
+        "versionNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["emitido", "retificado"] },
+        "snapshotReason": { "type": "string", "maxLength": 400 },
+        "issuedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionNumber", "status", "issuedBy", "createdAt"]
+    },
+    "Template": {
+      "title": "Template",
+      "description": "Modelo documental nativo ou personalizado da organização.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 180 },
+        "modality": { "type": "string", "maxLength": 60 },
+        "version": { "type": "string", "maxLength": 30 },
+        "normativeEdition": { "type": "string", "maxLength": 120 },
+        "sourceType": { "type": "string", "enum": ["nativo", "personalizado_upload"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "modality", "version", "sourceType", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Registro imutável de auditoria operacional e LGPD.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "entityType", "entityId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Perfil privado do usuário."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "Organization" },
+      "description": "Organização / tenant raiz."
+    },
+    "/organizations/{orgId}/members/{memberUid}": {
+      "schema": { "$ref": "Member" },
+      "description": "Membros e papéis RBAC da organização."
+    },
+    "/organizations/{orgId}/professionals/{profId}": {
+      "schema": { "$ref": "Professional" },
+      "description": "Cadastro de profissionais CREA/CAU."
+    },
+    "/organizations/{orgId}/clients/{clientId}": {
+      "schema": { "$ref": "Client" },
+      "description": "Clientes PF/PJ."
+    },
+    "/organizations/{orgId}/properties/{propertyId}": {
+      "schema": { "$ref": "Property" },
+      "description": "Imóveis urbanos e rurais."
+    },
+    "/organizations/{orgId}/jobs/{jobId}": {
+      "schema": { "$ref": "TechnicalJob" },
+      "description": "Trabalhos técnicos."
+    },
+    "/organizations/{orgId}/jobs/{jobId}/samples/{sampleId}": {
+      "schema": { "$ref": "MarketSample" },
+      "description": "Amostras de pesquisa de mercado."
+    },
+    "/organizations/{orgId}/jobs/{jobId}/calculations/{calcId}": {
+      "schema": { "$ref": "Calculation" },
+      "description": "Versões reproduzíveis de cálculo."
+    },
+    "/organizations/{orgId}/jobs/{jobId}/inspections/{inspectionId}": {
+      "schema": { "$ref": "Inspection" },
+      "description": "Vistorias técnicas."
+    },
+    "/organizations/{orgId}/jobs/{jobId}/findings/{findingId}": {
+      "schema": { "$ref": "Finding" },
+      "description": "Ocorrências e patologias."
+    },
+    "/organizations/{orgId}/jobs/{jobId}/photos/{photoId}": {
+      "schema": { "$ref": "Photo" },
+      "description": "Evidências fotográficas."
+    },
+    "/organizations/{orgId}/jobs/{jobId}/reports/{reportId}": {
+      "schema": { "$ref": "Report" },
+      "description": "Laudos técnicos."
+    },
+    "/organizations/{orgId}/jobs/{jobId}/reports/{reportId}/versions/{versionId}": {
+      "schema": { "$ref": "ReportVersion" },
+      "description": "Versões imutáveis de laudos emitidos/retificados."
+    },
+    "/organizations/{orgId}/templates/{templateId}": {
+      "schema": { "$ref": "Template" },
+      "description": "Biblioteca de modelos nativos e personalizados."
+    },
+    "/organizations/{orgId}/auditLogs/{logId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Trilha de auditoria imutável."
+    }
+  }
+}

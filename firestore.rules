@@ -1,0 +1,745 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global hardened helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data) || data[field] is number;
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function memberPath(orgId, uid) {
+      return /databases/$(database)/documents/organizations/$(orgId)/members/$(uid);
+    }
+
+    function isMember(orgId) {
+      return isSignedIn()
+        && exists(memberPath(orgId, request.auth.uid))
+        && get(memberPath(orgId, request.auth.uid)).data.status == 'ativo';
+    }
+
+    function isOrgAdmin(orgId) {
+      return isMember(orgId)
+        && get(memberPath(orgId, request.auth.uid)).data.role == 'admin';
+    }
+
+    function isReviewerOrAdmin(orgId) {
+      return isMember(orgId)
+        && (
+          get(memberPath(orgId, request.auth.uid)).data.role == 'admin'
+          || get(memberPath(orgId, request.auth.uid)).data.role == 'revisor'
+        );
+    }
+
+    function canWriteTechnical(orgId) {
+      return isMember(orgId)
+        && get(memberPath(orgId, request.auth.uid)).data.role in ['admin', 'profissional', 'avaliador', 'perito', 'revisor'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'defaultOrgId', 'orgIds', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 180
+        && isOptStr(data, 'defaultOrgId', 128)
+        && (!( 'orgIds' in data ) || (data.orgIds is list && data.orgIds.size() <= 10 && (data.orgIds.size() == 0 || data.orgIds[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrg(data) {
+      return data.keys().hasAll(['name', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'cnpj', 'city', 'state', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
+        && isOptStr(data, 'cnpj', 32)
+        && isOptStr(data, 'city', 100)
+        && isOptStr(data, 'state', 10)
+        && data.ownerUid is string && data.ownerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() <= 128 && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 180
+        && data.role in ['admin', 'profissional', 'avaliador', 'perito', 'revisor', 'colaborador']
+        && data.status in ['ativo', 'suspenso']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfessional(data) {
+      return data.keys().hasAll(['name', 'formation', 'councilType', 'registrationNumber', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'formation', 'councilType', 'registrationNumber', 'email', 'phone', 'defaultArtRrt', 'specialties', 'linkedUid', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.formation is string && data.formation.size() <= 120
+        && data.councilType in ['CREA', 'CAU', 'OUTRO']
+        && data.registrationNumber is string && data.registrationNumber.size() <= 60
+        && isOptStr(data, 'email', 180)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'defaultArtRrt', 80)
+        && isOptStr(data, 'linkedUid', 128)
+        && (!( 'specialties' in data ) || (data.specialties is list && data.specialties.size() <= 10 && (data.specialties.size() == 0 || data.specialties[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['type', 'name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['type', 'name', 'document', 'email', 'phone', 'address', 'city', 'state', 'notes', 'isDemo', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.type in ['PF', 'PJ']
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 180
+        && isOptStr(data, 'document', 32)
+        && isOptStr(data, 'email', 180)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'address', 240)
+        && isOptStr(data, 'city', 100)
+        && isOptStr(data, 'state', 10)
+        && isOptStr(data, 'notes', 1000)
+        && isOptBool(data, 'isDemo')
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProperty(data) {
+      return data.keys().hasAll(['title', 'category', 'propertyType', 'city', 'state', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'code', 'title', 'category', 'propertyType', 'address', 'neighborhood', 'city', 'state', 'zipCode',
+          'latitude', 'longitude', 'matricula', 'cartorio', 'inscricaoImobiliaria',
+          'landArea', 'builtArea', 'privateArea', 'constructiveStandard', 'apparentAge',
+          'conservationState', 'bedrooms', 'bathrooms', 'parkingSpaces', 'floors',
+          'infrastructure', 'surroundings', 'notes', 'coverPhotoUrl', 'clientId', 'isDemo',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isOptStr(data, 'code', 40)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && data.category in ['urbano', 'rural']
+        && data.propertyType is string && data.propertyType.size() <= 80
+        && isOptStr(data, 'address', 240)
+        && isOptStr(data, 'neighborhood', 120)
+        && data.city is string && data.city.size() <= 100
+        && data.state is string && data.state.size() <= 10
+        && isOptStr(data, 'zipCode', 20)
+        && isOptNum(data, 'latitude')
+        && isOptNum(data, 'longitude')
+        && isOptStr(data, 'matricula', 60)
+        && isOptStr(data, 'cartorio', 140)
+        && isOptStr(data, 'inscricaoImobiliaria', 60)
+        && isOptNum(data, 'landArea')
+        && isOptNum(data, 'builtArea')
+        && isOptNum(data, 'privateArea')
+        && isOptStr(data, 'constructiveStandard', 60)
+        && isOptNum(data, 'apparentAge')
+        && isOptStr(data, 'conservationState', 60)
+        && isOptNum(data, 'bedrooms')
+        && isOptNum(data, 'bathrooms')
+        && isOptNum(data, 'parkingSpaces')
+        && isOptNum(data, 'floors')
+        && isOptStr(data, 'infrastructure', 800)
+        && isOptStr(data, 'surroundings', 800)
+        && isOptStr(data, 'notes', 1500)
+        && isOptStr(data, 'coverPhotoUrl', 300000)
+        && isOptStr(data, 'clientId', 128)
+        && isOptBool(data, 'isDemo')
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJob(data) {
+      return data.keys().hasAll(['title', 'modality', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'code', 'title', 'modality', 'status', 'clientId', 'propertyId', 'responsibleProfId',
+          'reviewerName', 'purpose', 'objective', 'referenceDate', 'dueDate', 'artRrtNumber',
+          'templateId', 'templateVersion', 'normativeEdition', 'valuationMethod', 'notes',
+          'estimatedValue', 'isDemo', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isOptStr(data, 'code', 40)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
+        && data.modality in ['avaliacao_urbana', 'avaliacao_rural', 'vistoria_constatacao', 'vistoria_conformidade', 'vistoria_causalidade', 'exame_tecnico', 'pericia']
+        && data.status in ['planejamento', 'campo', 'analise', 'revisao', 'aprovado', 'emitido', 'retificado']
+        && isOptStr(data, 'clientId', 128)
+        && isOptStr(data, 'propertyId', 128)
+        && isOptStr(data, 'responsibleProfId', 128)
+        && isOptStr(data, 'reviewerName', 140)
+        && isOptStr(data, 'purpose', 200)
+        && isOptStr(data, 'objective', 300)
+        && isOptStr(data, 'referenceDate', 20)
+        && isOptStr(data, 'dueDate', 20)
+        && isOptStr(data, 'artRrtNumber', 80)
+        && isOptStr(data, 'templateId', 100)
+        && isOptStr(data, 'templateVersion', 30)
+        && isOptStr(data, 'normativeEdition', 120)
+        && isOptStr(data, 'valuationMethod', 60)
+        && isOptStr(data, 'notes', 2000)
+        && isOptNum(data, 'estimatedValue')
+        && isOptBool(data, 'isDemo')
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSample(data) {
+      return data.keys().hasAll(['code', 'source', 'totalPrice', 'area', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'code', 'source', 'collectionDate', 'address', 'latitude', 'longitude', 'transactionType',
+          'totalPrice', 'area', 'unitPrice', 'standard', 'conservation', 'locationIndex', 'ageYears',
+          'factorOffer', 'factorLocation', 'factorConservation', 'factorArea', 'homogenizedUnitPrice',
+          'notes', 'excluded', 'exclusionReason', 'isDemo', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() <= 40
+        && data.source is string && data.source.size() <= 160
+        && isOptStr(data, 'collectionDate', 20)
+        && isOptStr(data, 'address', 240)
+        && isOptNum(data, 'latitude')
+        && isOptNum(data, 'longitude')
+        && (!( 'transactionType' in data ) || data.transactionType in ['oferta', 'transacao'])
+        && data.totalPrice is number && data.totalPrice > 0
+        && data.area is number && data.area > 0
+        && isOptNum(data, 'unitPrice')
+        && isOptStr(data, 'standard', 60)
+        && isOptStr(data, 'conservation', 60)
+        && isOptNum(data, 'locationIndex')
+        && isOptNum(data, 'ageYears')
+        && isOptNum(data, 'factorOffer')
+        && isOptNum(data, 'factorLocation')
+        && isOptNum(data, 'factorConservation')
+        && isOptNum(data, 'factorArea')
+        && isOptNum(data, 'homogenizedUnitPrice')
+        && isOptStr(data, 'notes', 800)
+        && isOptBool(data, 'excluded')
+        && isOptStr(data, 'exclusionReason', 300)
+        && isOptBool(data, 'isDemo')
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalculation(data) {
+      return data.keys().hasAll(['versionNumber', 'method', 'modelName', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'versionNumber', 'method', 'modelName', 'summary', 'estimatedValue', 'estimatedUnitValue',
+          'minInterval80', 'maxInterval80', 'rSquared', 'adjustedRSquared', 'fStatistic', 'stdError',
+          'framingGrade', 'precisionGrade', 'parameters', 'results', 'warnings', 'createdBy', 'createdAt'
+        ])
+        && data.versionNumber is number && data.versionNumber >= 1
+        && data.method in ['comparativo_direto', 'evolutivo', 'involutivo', 'capitalizacao_renda']
+        && data.modelName is string && data.modelName.size() <= 120
+        && isOptStr(data, 'summary', 2000)
+        && isOptNum(data, 'estimatedValue')
+        && isOptNum(data, 'estimatedUnitValue')
+        && isOptNum(data, 'minInterval80')
+        && isOptNum(data, 'maxInterval80')
+        && isOptNum(data, 'rSquared')
+        && isOptNum(data, 'adjustedRSquared')
+        && isOptNum(data, 'fStatistic')
+        && isOptNum(data, 'stdError')
+        && isOptStr(data, 'framingGrade', 80)
+        && isOptStr(data, 'precisionGrade', 80)
+        && (!( 'parameters' in data ) || data.parameters is map)
+        && (!( 'results' in data ) || data.results is map)
+        && (!( 'warnings' in data ) || (data.warnings is list && data.warnings.size() <= 20 && (data.warnings.size() == 0 || data.warnings[0] is string)))
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInspection(data) {
+      return data.keys().hasAll(['title', 'syncVersion', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'title', 'inspectionDate', 'weather', 'participants', 'environments',
+          'checklist', 'measurements', 'generalNotes', 'syncVersion', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() <= 180
+        && isOptStr(data, 'inspectionDate', 20)
+        && isOptStr(data, 'weather', 80)
+        && isOptStr(data, 'participants', 500)
+        && isOptStr(data, 'measurements', 1500)
+        && isOptStr(data, 'generalNotes', 4000)
+        && (!( 'environments' in data ) || (data.environments is list && data.environments.size() <= 30 && (data.environments.size() == 0 || data.environments[0] is string)))
+        && (!( 'checklist' in data ) || (data.checklist is list && data.checklist.size() <= 40))
+        && data.syncVersion is number && data.syncVersion >= 1
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinding(data) {
+      return data.keys().hasAll(['room', 'element', 'category', 'severity', 'statementType', 'description', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'number', 'room', 'element', 'category', 'severity', 'statementType',
+          'description', 'technicalNote', 'recommendation', 'measurements', 'photoIds',
+          'syncVersion', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isOptNum(data, 'number')
+        && data.room is string && data.room.size() <= 120
+        && data.element is string && data.element.size() <= 120
+        && data.category is string && data.category.size() <= 80
+        && data.severity in ['baixa', 'media', 'alta', 'critica']
+        && data.statementType in ['constatacao', 'hipotese']
+        && data.description is string && data.description.size() <= 2000
+        && isOptStr(data, 'technicalNote', 2000)
+        && isOptStr(data, 'recommendation', 1500)
+        && isOptStr(data, 'measurements', 500)
+        && (!( 'photoIds' in data ) || (data.photoIds is list && data.photoIds.size() <= 10 && (data.photoIds.size() == 0 || data.photoIds[0] is string)))
+        && isOptNum(data, 'syncVersion')
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhoto(data) {
+      return data.keys().hasAll(['room', 'caption', 'dataUrl', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['number', 'room', 'caption', 'takenDate', 'findingId', 'dataUrl', 'mimeType', 'createdBy', 'createdAt'])
+        && isOptNum(data, 'number')
+        && data.room is string && data.room.size() <= 120
+        && data.caption is string && data.caption.size() <= 400
+        && isOptStr(data, 'takenDate', 30)
+        && isOptStr(data, 'findingId', 128)
+        && data.dataUrl is string && data.dataUrl.size() <= 350000
+        && isOptStr(data, 'mimeType', 40)
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['title', 'templateId', 'templateVersion', 'status', 'activeVersion', 'locked', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'title', 'templateId', 'templateVersion', 'normativeEdition', 'status',
+          'activeVersion', 'locked', 'sections', 'responsibleName', 'responsibleCouncil',
+          'artRrtNumber', 'reviewerName', 'executiveSummary', 'conclusions',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() <= 200
+        && data.templateId is string && data.templateId.size() <= 100
+        && data.templateVersion is string && data.templateVersion.size() <= 30
+        && isOptStr(data, 'normativeEdition', 120)
+        && data.status in ['rascunho', 'em_revisao', 'aprovado', 'emitido', 'retificado']
+        && data.activeVersion is number && data.activeVersion >= 1
+        && data.locked is bool
+        && (!( 'sections' in data ) || (data.sections is list && data.sections.size() <= 30))
+        && isOptStr(data, 'responsibleName', 140)
+        && isOptStr(data, 'responsibleCouncil', 80)
+        && isOptStr(data, 'artRrtNumber', 80)
+        && isOptStr(data, 'reviewerName', 140)
+        && isOptStr(data, 'executiveSummary', 3000)
+        && isOptStr(data, 'conclusions', 4000)
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReportVersion(data) {
+      return data.keys().hasAll(['versionNumber', 'status', 'issuedBy', 'createdAt'])
+        && data.keys().hasOnly(['versionNumber', 'status', 'snapshotReason', 'templateId', 'templateVersion', 'normativeEdition', 'contentSnapshot', 'issuedBy', 'createdAt'])
+        && data.versionNumber is number && data.versionNumber >= 1
+        && data.status in ['emitido', 'retificado']
+        && isOptStr(data, 'snapshotReason', 400)
+        && isOptStr(data, 'templateId', 100)
+        && isOptStr(data, 'templateVersion', 30)
+        && isOptStr(data, 'normativeEdition', 120)
+        && (!( 'contentSnapshot' in data ) || data.contentSnapshot is map)
+        && data.issuedBy is string && data.issuedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTemplate(data) {
+      return data.keys().hasAll(['code', 'name', 'modality', 'version', 'sourceType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'name', 'modality', 'version', 'normativeEdition', 'normativeCodes', 'description', 'sections', 'sourceType', 'isActive', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.code is string && data.code.size() <= 60
+        && data.name is string && data.name.size() <= 180
+        && data.modality is string && data.modality.size() <= 60
+        && data.version is string && data.version.size() <= 30
+        && isOptStr(data, 'normativeEdition', 120)
+        && (!( 'normativeCodes' in data ) || (data.normativeCodes is list && data.normativeCodes.size() <= 10 && (data.normativeCodes.size() == 0 || data.normativeCodes[0] is string)))
+        && isOptStr(data, 'description', 600)
+        && (!( 'sections' in data ) || (data.sections is list && data.sections.size() <= 30))
+        && data.sourceType in ['nativo', 'personalizado_upload']
+        && isOptBool(data, 'isActive')
+        && isOptStr(data, 'updatedBy', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.actorUid is string && data.actorUid == request.auth.uid
+        && isOptStr(data, 'actorEmail', 180)
+        && data.action is string && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() <= 60
+        && data.entityId is string && data.entityId.size() <= 128
+        && data.summary is string && data.summary.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // --- /users/{userId} (Strict PII Isolation) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'defaultOrgId', 'orgIds', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- /organizations/{orgId} (Multi-tenant root) ---
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && isMember(orgId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(orgId)
+        && isValidOrg(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(orgId)
+        && isValidOrg(incoming())
+        && isOrgAdmin(orgId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cnpj', 'city', 'state', 'updatedAt']);
+      allow delete: if false;
+
+      // Members subcollection (RBAC)
+      match /members/{memberUid} {
+        allow get: if isValidId(orgId) && isValidId(memberUid) && isMember(orgId);
+        allow list: if isMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(memberUid)
+          && isValidMember(incoming())
+          && incoming().uid == memberUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Founder bootstrapping their own admin membership atomically with the org
+            (memberUid == request.auth.uid
+              && incoming().role == 'admin'
+              && getAfter(/databases/$(database)/documents/organizations/$(orgId)).data.ownerUid == request.auth.uid)
+            || isOrgAdmin(orgId)
+          );
+        allow update: if isVerified() && isValidId(orgId) && isValidId(memberUid)
+          && isValidMember(incoming())
+          && isOrgAdmin(orgId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(memberUid)
+          && isOrgAdmin(orgId)
+          && memberUid != request.auth.uid;
+      }
+
+      // Professionals (CREA/CAU)
+      match /professionals/{profId} {
+        allow get: if isValidId(orgId) && isValidId(profId) && isMember(orgId);
+        allow list: if isMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(profId)
+          && isValidProfessional(incoming())
+          && isOrgAdmin(orgId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(orgId) && isValidId(profId)
+          && isValidProfessional(incoming())
+          && isOrgAdmin(orgId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'formation', 'councilType', 'registrationNumber', 'email', 'phone', 'defaultArtRrt', 'specialties', 'linkedUid', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(profId) && isOrgAdmin(orgId);
+      }
+
+      // Clients (PF/PJ)
+      match /clients/{clientId} {
+        allow get: if isValidId(orgId) && isValidId(clientId) && isMember(orgId);
+        allow list: if isMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(clientId)
+          && isValidClient(incoming())
+          && canWriteTechnical(orgId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(orgId) && isValidId(clientId)
+          && isValidClient(incoming())
+          && canWriteTechnical(orgId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'name', 'document', 'email', 'phone', 'address', 'city', 'state', 'notes', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(clientId) && isOrgAdmin(orgId);
+      }
+
+      // Properties (urban & rural)
+      match /properties/{propertyId} {
+        allow get: if isValidId(orgId) && isValidId(propertyId) && isMember(orgId);
+        allow list: if isMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(propertyId)
+          && isValidProperty(incoming())
+          && canWriteTechnical(orgId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(orgId) && isValidId(propertyId)
+          && isValidProperty(incoming())
+          && canWriteTechnical(orgId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'title', 'category', 'propertyType', 'address', 'neighborhood', 'city', 'state', 'zipCode',
+            'latitude', 'longitude', 'matricula', 'cartorio', 'inscricaoImobiliaria',
+            'landArea', 'builtArea', 'privateArea', 'constructiveStandard', 'apparentAge',
+            'conservationState', 'bedrooms', 'bathrooms', 'parkingSpaces', 'floors',
+            'infrastructure', 'surroundings', 'notes', 'coverPhotoUrl', 'clientId', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isOrgAdmin(orgId);
+      }
+
+      // Templates library
+      match /templates/{templateId} {
+        allow get: if isValidId(orgId) && isValidId(templateId) && isMember(orgId);
+        allow list: if isMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(templateId)
+          && isValidTemplate(incoming())
+          && isOrgAdmin(orgId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(orgId) && isValidId(templateId)
+          && isValidTemplate(incoming())
+          && isOrgAdmin(orgId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'version', 'normativeEdition', 'normativeCodes', 'description', 'sections', 'isActive', 'updatedBy', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(templateId) && isOrgAdmin(orgId);
+      }
+
+      // Immutable Audit Logs
+      match /auditLogs/{logId} {
+        allow get: if isValidId(orgId) && isValidId(logId) && isOrgAdmin(orgId);
+        allow list: if isOrgAdmin(orgId) || isReviewerOrAdmin(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(logId)
+          && isValidAuditLog(incoming())
+          && isMember(orgId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Technical Jobs & sub-resources
+      match /jobs/{jobId} {
+        allow get: if isValidId(orgId) && isValidId(jobId) && isMember(orgId);
+        allow list: if isMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(jobId)
+          && isValidJob(incoming())
+          && canWriteTechnical(orgId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(orgId) && isValidId(jobId)
+          && isValidJob(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOrgAdmin(orgId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'title', 'modality', 'status', 'clientId', 'propertyId', 'responsibleProfId',
+              'reviewerName', 'purpose', 'objective', 'referenceDate', 'dueDate', 'artRrtNumber',
+              'templateId', 'templateVersion', 'normativeEdition', 'valuationMethod', 'notes',
+              'estimatedValue', 'updatedAt'
+            ]))
+            || (canWriteTechnical(orgId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'status', 'purpose', 'objective', 'referenceDate', 'dueDate', 'artRrtNumber',
+              'valuationMethod', 'notes', 'estimatedValue', 'updatedAt'
+            ]))
+          );
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isOrgAdmin(orgId);
+
+        // Market Samples
+        match /samples/{sampleId} {
+          allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(sampleId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(sampleId)
+            && isValidSample(incoming())
+            && canWriteTechnical(orgId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(sampleId)
+            && isValidSample(incoming())
+            && canWriteTechnical(orgId)
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'code', 'source', 'collectionDate', 'address', 'latitude', 'longitude', 'transactionType',
+              'totalPrice', 'area', 'unitPrice', 'standard', 'conservation', 'locationIndex', 'ageYears',
+              'factorOffer', 'factorLocation', 'factorConservation', 'factorArea', 'homogenizedUnitPrice',
+              'notes', 'excluded', 'exclusionReason', 'updatedAt'
+            ]);
+          allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(sampleId) && canWriteTechnical(orgId);
+        }
+
+        // Calculations (Immutable history)
+        match /calculations/{calcId} {
+          allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(calcId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(calcId)
+            && isValidCalculation(incoming())
+            && canWriteTechnical(orgId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if false;
+        }
+
+        // Inspections
+        match /inspections/{inspectionId} {
+          allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(inspectionId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(inspectionId)
+            && isValidInspection(incoming())
+            && isMember(orgId)
+            && incoming().updatedBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(inspectionId)
+            && isValidInspection(incoming())
+            && isMember(orgId)
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedBy == request.auth.uid
+            && incoming().updatedAt == request.time
+            && incoming().syncVersion >= existing().syncVersion
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'inspectionDate', 'weather', 'participants', 'environments',
+              'checklist', 'measurements', 'generalNotes', 'syncVersion', 'updatedBy', 'updatedAt'
+            ]);
+          allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(inspectionId) && isOrgAdmin(orgId);
+        }
+
+        // Findings
+        match /findings/{findingId} {
+          allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(findingId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(findingId)
+            && isValidFinding(incoming())
+            && isMember(orgId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(findingId)
+            && isValidFinding(incoming())
+            && isMember(orgId)
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'number', 'room', 'element', 'category', 'severity', 'statementType',
+              'description', 'technicalNote', 'recommendation', 'measurements', 'photoIds',
+              'syncVersion', 'updatedAt'
+            ]);
+          allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(findingId) && canWriteTechnical(orgId);
+        }
+
+        // Photos
+        match /photos/{photoId} {
+          allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(photoId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(photoId)
+            && isValidPhoto(incoming())
+            && isMember(orgId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(photoId) && canWriteTechnical(orgId);
+        }
+
+        // Reports
+        match /reports/{reportId} {
+          allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(reportId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(reportId)
+            && isValidReport(incoming())
+            && canWriteTechnical(orgId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(reportId)
+            && isValidReport(incoming())
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              // Editing draft / in-review report while unlocked
+              (existing().locked == false && canWriteTechnical(orgId)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'sections', 'responsibleName', 'responsibleCouncil', 'artRrtNumber',
+                  'reviewerName', 'executiveSummary', 'conclusions', 'status', 'locked',
+                  'activeVersion', 'updatedAt'
+                ]))
+              // Issuing / rectifying creates a new immutable version bump
+              || (isReviewerOrAdmin(orgId)
+                && incoming().status in ['emitido', 'retificado']
+                && incoming().activeVersion >= existing().activeVersion
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'locked', 'activeVersion', 'reviewerName', 'updatedAt'
+                ]))
+            );
+          allow delete: if false;
+
+          // Immutable report version snapshots
+          match /versions/{versionId} {
+            allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(reportId) && isValidId(versionId) && isMember(orgId);
+            allow list: if isMember(orgId);
+            allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(reportId) && isValidId(versionId)
+              && isValidReportVersion(incoming())
+              && canWriteTechnical(orgId)
+              && incoming().issuedBy == request.auth.uid
+              && incoming().createdAt == request.time;
+            allow update: if false;
+            allow delete: if false;
+          }
+        }
+      }
+    }
+  }
+}
