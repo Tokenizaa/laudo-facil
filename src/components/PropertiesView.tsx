@@ -3,7 +3,14 @@ import { useState } from 'react';
 import { formatNumber } from '../engine/valuationEngine';
 import { deleteProperty, saveProperty } from '../lib/dataService';
 import { hasPermission } from '../lib/rbac';
-import type { Client, MemberRole, Property, TechnicalJob } from '../types/domain';
+import type {
+  Client,
+  MemberRole,
+  Property,
+  PropertyDocument,
+  PropertyEvidence,
+  TechnicalJob,
+} from '../types/domain';
 
 interface PropertiesViewProps {
   orgId: string;
@@ -11,6 +18,9 @@ interface PropertiesViewProps {
   properties: Property[];
   clients: Client[];
   jobs: TechnicalJob[];
+  documents?: PropertyDocument[];
+  evidence?: PropertyEvidence[];
+  onOpenDossier?: (property: Property) => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -44,7 +54,17 @@ const emptyProp = {
   notes: '',
 };
 
-export function PropertiesView({ orgId, role, properties, clients, jobs, onRefresh }: PropertiesViewProps) {
+export function PropertiesView({
+  orgId,
+  role,
+  properties,
+  clients,
+  jobs,
+  documents = [],
+  evidence = [],
+  onOpenDossier,
+  onRefresh,
+}: PropertiesViewProps) {
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<'all' | 'urbano' | 'rural'>('all');
   const [showModal, setShowModal] = useState(false);
@@ -226,6 +246,8 @@ export function PropertiesView({ orgId, role, properties, clients, jobs, onRefre
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filtered.map((p) => {
             const jobCount = jobs.filter((j) => j.propertyId === p.id).length;
+            const docCount = documents.filter((d) => d.propertyId === p.id).length;
+            const evCount = evidence.filter((e) => e.propertyId === p.id).length;
             const imgSrc =
               p.coverPhotoUrl ||
               (p.category === 'rural'
@@ -234,22 +256,32 @@ export function PropertiesView({ orgId, role, properties, clients, jobs, onRefre
             return (
               <div
                 key={p.id}
-                className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
+                className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col hover:border-slate-300 transition-colors"
               >
-                <div className="aspect-[16/9] w-full bg-slate-100 relative overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => onOpenDossier?.(p)}
+                  className="aspect-[16/9] w-full bg-slate-100 relative overflow-hidden cursor-pointer text-left"
+                >
                   <img
                     src={imgSrc}
                     alt={p.title}
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />
-                </div>
+                </button>
                 <div className="p-4 flex-1 flex flex-col">
                   <p className="text-xs text-slate-500">
                     {p.code || 'IMV'} · {p.category === 'urbano' ? 'Urbano' : 'Rural'} · {p.propertyType}
-                    {p.isDemo ? ' · Ilustrativo' : ''}
+                    {p.isDemo ? ' · [DEMO]' : ''}
                   </p>
-                  <h3 className="mt-1 text-sm font-semibold text-slate-900 leading-snug">{p.title}</h3>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDossier?.(p)}
+                    className="mt-1 text-left text-sm font-semibold text-slate-900 hover:text-blue-700 leading-snug cursor-pointer"
+                  >
+                    {p.title}
+                  </button>
                   <p className="mt-1 text-xs text-slate-600">
                     {p.city}/{p.state}
                     {p.matricula ? ` · Mat. ${p.matricula}` : ''}
@@ -265,8 +297,10 @@ export function PropertiesView({ orgId, role, properties, clients, jobs, onRefre
                       </p>
                     </div>
                     <div>
-                      <p className="text-slate-400">Padrão</p>
-                      <p className="text-slate-800 mt-0.5 truncate">{p.constructiveStandard || '—'}</p>
+                      <p className="text-slate-400">Docs / Evid.</p>
+                      <p className="font-mono text-slate-800 tabular-nums mt-0.5">
+                        {docCount} / {evCount}
+                      </p>
                     </div>
                     <div>
                       <p className="text-slate-400">Trabalhos</p>
@@ -274,18 +308,27 @@ export function PropertiesView({ orgId, role, properties, clients, jobs, onRefre
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                    {canWrite ? (
-                      <button
-                        type="button"
-                        onClick={() => openEdit(p)}
-                        className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
-                      >
-                        Ver / editar ficha
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">Somente leitura</span>
-                    )}
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      {onOpenDossier && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenDossier(p)}
+                          className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          Abrir dossiê
+                        </button>
+                      )}
+                      {canWrite && (
+                        <button
+                          type="button"
+                          onClick={() => openEdit(p)}
+                          className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer whitespace-nowrap"
+                        >
+                          Editar ficha
+                        </button>
+                      )}
+                    </div>
                     {canDelete && (
                       <button
                         type="button"

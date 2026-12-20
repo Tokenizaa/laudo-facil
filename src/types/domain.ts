@@ -103,6 +103,69 @@ export interface Client {
   updatedAt?: unknown;
 }
 
+export type InformationVerification =
+  | 'confirmado_documentalmente'
+  | 'declarado'
+  | 'nao_verificado';
+
+export type StatementNature =
+  | 'informacao_documental'
+  | 'declarado_terceiro'
+  | 'observacao_direta'
+  | 'medicao'
+  | 'hipotese'
+  | 'analise'
+  | 'conclusao_tecnica';
+
+export type PropertyDocumentCategory =
+  | 'matricula_registro'
+  | 'certidao'
+  | 'escritura'
+  | 'planta'
+  | 'projeto_arquitetonico'
+  | 'projeto_complementar'
+  | 'alvara_licenca'
+  | 'habite_se'
+  | 'documento_municipal'
+  | 'documento_ambiental'
+  | 'vistoria'
+  | 'avaliacao'
+  | 'pericia'
+  | 'laudo_parecer'
+  | 'memoria_calculo'
+  | 'outro';
+
+export type DocumentConferenceStatus =
+  | 'conferido'
+  | 'pendente'
+  | 'inconsistente'
+  | 'rascunho'
+  | 'emitido'
+  | 'retificado';
+
+export type StorageBackend = 'firebase_storage' | 'indexeddb_local' | 'metadata_only';
+
+export type EvidenceKind =
+  | 'fotografia'
+  | 'video'
+  | 'medicao'
+  | 'documento_campo'
+  | 'registro_vistoria'
+  | 'outro';
+
+export type PropertyHistoryEventType =
+  | 'criacao_imovel'
+  | 'alteracao_cadastral'
+  | 'inclusao_documento'
+  | 'inclusao_evidencia'
+  | 'vistoria'
+  | 'avaliacao'
+  | 'pericia'
+  | 'emissao_documento'
+  | 'retificacao'
+  | 'snapshot_dossie'
+  | 'atualizacao_tecnica';
+
 export interface Property {
   id: string;
   code?: string;
@@ -119,10 +182,18 @@ export interface Property {
   matricula?: string;
   cartorio?: string;
   inscricaoImobiliaria?: string;
+  ownerName?: string;
   landArea?: number;
   builtArea?: number;
   privateArea?: number;
+  topography?: string;
   constructiveStandard?: string;
+  structuralSystem?: string;
+  roofType?: string;
+  facadeMaterial?: string;
+  windowFrames?: string;
+  finishes?: string;
+  installations?: string;
   apparentAge?: number;
   conservationState?: string;
   bedrooms?: number;
@@ -131,6 +202,8 @@ export interface Property {
   floors?: number;
   infrastructure?: string;
   surroundings?: string;
+  regionCharacteristics?: string;
+  fieldVerification?: Record<string, InformationVerification>;
   notes?: string;
   coverPhotoUrl?: string;
   clientId?: string;
@@ -138,6 +211,87 @@ export interface Property {
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface PropertyDocument {
+  id: string;
+  propertyId: string;
+  name: string;
+  category: PropertyDocumentCategory;
+  issueDate?: string;
+  includedDate?: string;
+  sourceOrigin?: string;
+  notes?: string;
+  conferenceStatus: DocumentConferenceStatus;
+  originalFileName?: string;
+  mimeType?: string;
+  fileSizeBytes?: number;
+  sha256?: string;
+  storageBackend: StorageBackend;
+  storagePath?: string;
+  jobId?: string;
+  reportId?: string;
+  versionNumber?: number;
+  previousDocId?: string;
+  statementNature?: StatementNature;
+  isDemo?: boolean;
+  createdBy: string;
+  createdByName?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PropertyEvidence {
+  id: string;
+  propertyId: string;
+  title: string;
+  kind: EvidenceKind;
+  description?: string;
+  origin?: string;
+  recordedDate?: string;
+  statementNature: StatementNature;
+  originalFileName?: string;
+  mimeType?: string;
+  fileSizeBytes?: number;
+  sha256?: string;
+  storageBackend: StorageBackend;
+  storagePath?: string;
+  jobId?: string;
+  findingId?: string;
+  isDemo?: boolean;
+  createdBy: string;
+  createdByName?: string;
+  createdAt?: unknown;
+}
+
+export interface PropertyHistoryEvent {
+  id: string;
+  propertyId: string;
+  eventType: PropertyHistoryEventType;
+  title: string;
+  summary: string;
+  entityType?: string;
+  entityId?: string;
+  jobId?: string;
+  actorUid: string;
+  actorName?: string;
+  createdAt?: unknown;
+}
+
+export interface DossierSnapshot {
+  id: string;
+  propertyId: string;
+  versionNumber: number;
+  title: string;
+  reason?: string;
+  exportType: 'zip' | 'pdf_consolidado' | 'documento_independente';
+  selectedDocumentIds: string[];
+  selectedEvidenceIds: string[];
+  selectedJobIds: string[];
+  itemCount: number;
+  createdBy: string;
+  createdByName?: string;
+  createdAt?: unknown;
 }
 
 export interface TechnicalJob {
@@ -406,4 +560,77 @@ export const METHOD_LABELS: Record<ValuationMethod, string> = {
   evolutivo: 'Método Evolutivo',
   involutivo: 'Método Involutivo',
   capitalizacao_renda: 'Capitalização da Renda',
+};
+
+export const DOCUMENT_CATEGORY_LABELS: Record<PropertyDocumentCategory, string> = {
+  matricula_registro: 'Matrículas e registros',
+  certidao: 'Certidões',
+  escritura: 'Escrituras',
+  planta: 'Plantas',
+  projeto_arquitetonico: 'Projetos arquitetônicos',
+  projeto_complementar: 'Projetos complementares',
+  alvara_licenca: 'Alvarás e licenças',
+  habite_se: 'Habite-se',
+  documento_municipal: 'Documentos municipais',
+  documento_ambiental: 'Documentos ambientais',
+  vistoria: 'Vistorias',
+  avaliacao: 'Avaliações',
+  pericia: 'Perícias',
+  laudo_parecer: 'Laudos e pareceres',
+  memoria_calculo: 'Memórias de cálculo',
+  outro: 'Outros documentos',
+};
+
+export const DOCUMENT_CONFERENCE_LABELS: Record<DocumentConferenceStatus, string> = {
+  conferido: 'Conferido',
+  pendente: 'Pendente de conferência',
+  inconsistente: 'Inconsistência identificada',
+  rascunho: 'Rascunho',
+  emitido: 'Emitido',
+  retificado: 'Retificado',
+};
+
+export const VERIFICATION_LABELS: Record<InformationVerification, string> = {
+  confirmado_documentalmente: 'Confirmado documentalmente',
+  declarado: 'Declarado',
+  nao_verificado: 'Não verificado',
+};
+
+export const STATEMENT_NATURE_LABELS: Record<StatementNature, string> = {
+  informacao_documental: 'Informação documental',
+  declarado_terceiro: 'Declarado por terceiros',
+  observacao_direta: 'Observação direta',
+  medicao: 'Medição',
+  hipotese: 'Hipótese',
+  analise: 'Análise',
+  conclusao_tecnica: 'Conclusão técnica',
+};
+
+export const EVIDENCE_KIND_LABELS: Record<EvidenceKind, string> = {
+  fotografia: 'Fotografia',
+  video: 'Vídeo',
+  medicao: 'Medição',
+  documento_campo: 'Documento de campo',
+  registro_vistoria: 'Registro de vistoria',
+  outro: 'Outro arquivo técnico',
+};
+
+export const HISTORY_EVENT_LABELS: Record<PropertyHistoryEventType, string> = {
+  criacao_imovel: 'Inclusão do imóvel',
+  alteracao_cadastral: 'Alteração cadastral',
+  inclusao_documento: 'Inclusão de documento',
+  inclusao_evidencia: 'Inclusão de evidência',
+  vistoria: 'Vistoria',
+  avaliacao: 'Avaliação',
+  pericia: 'Perícia',
+  emissao_documento: 'Emissão de documento',
+  retificacao: 'Retificação',
+  snapshot_dossie: 'Snapshot do dossiê',
+  atualizacao_tecnica: 'Atualização técnica',
+};
+
+export const STORAGE_BACKEND_LABELS: Record<StorageBackend, string> = {
+  firebase_storage: 'Firebase Storage (nuvem)',
+  indexeddb_local: 'Cofre local (aguarda Storage)',
+  metadata_only: 'Somente registro',
 };

@@ -17,6 +17,7 @@ import type {
   AuditLog,
   CalculationRecord,
   Client,
+  DossierSnapshot,
   InspectionFinding,
   InspectionRecord,
   JobPhoto,
@@ -26,12 +27,17 @@ import type {
   Organization,
   Professional,
   Property,
+  PropertyDocument,
+  PropertyEvidence,
+  PropertyHistoryEvent,
+  PropertyHistoryEventType,
   ReportTemplate,
   ReportVersion,
   TechnicalJob,
   TechnicalReport,
   UserProfile,
 } from '../types/domain';
+import { removeOriginalFile } from './fileStorage';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { evaluateMemberChange } from './governance';
 
@@ -392,6 +398,13 @@ export async function saveProperty(
         updatedAt: serverTimestamp(),
       });
       await logAudit(orgId, 'update', 'property', id, `Imóvel "${data.title}" atualizado.`);
+      await logPropertyHistory(orgId, id, {
+        eventType: 'alteracao_cadastral',
+        title: 'Dados do imóvel atualizados',
+        summary: `Cadastro ou caracterização técnica de "${data.title}" atualizado.`,
+        entityType: 'property',
+        entityId: id,
+      });
     } else {
       await setDoc(doc(db, 'organizations', orgId, 'properties', id), {
         ...stripUndefined(data as Record<string, unknown>),
@@ -401,6 +414,13 @@ export async function saveProperty(
         updatedAt: serverTimestamp(),
       });
       await logAudit(orgId, 'create', 'property', id, `Imóvel "${data.title}" (${data.category}) cadastrado.`);
+      await logPropertyHistory(orgId, id, {
+        eventType: 'criacao_imovel',
+        title: 'Imóvel cadastrado no acervo',
+        summary: `${data.category === 'urbano' ? 'Urbano' : 'Rural'} · ${data.propertyType} · ${data.city}/${data.state}`,
+        entityType: 'property',
+        entityId: id,
+      });
     }
     return id;
   } catch (err) {
@@ -445,6 +465,21 @@ export async function saveJob(
         updatedAt: serverTimestamp(),
       });
       await logAudit(orgId, 'create', 'job', id, `Trabalho "${data.title}" (${data.modality}) criado.`);
+      if (data.propertyId) {
+        const eventType: PropertyHistoryEventType = data.modality.startsWith('avaliacao')
+          ? 'avaliacao'
+          : data.modality === 'pericia' || data.modality === 'exame_tecnico'
+            ? 'pericia'
+            : 'vistoria';
+        await logPropertyHistory(orgId, data.propertyId, {
+          eventType,
+          title: `Novo trabalho vinculado: ${data.title}`,
+          summary: `Trabalho técnico aberto na modalidade ${data.modality}.`,
+          entityType: 'job',
+          entityId: id,
+          jobId: id,
+        });
+      }
     }
     return id;
   } catch (err) {
@@ -773,6 +808,48 @@ export async function issueReportVersion(
   try {
     await batch.commit();
     await logAudit(orgId, nextStatus, 'report', report.id, `Laudo ${nextStatus} na versão v${nextVer}: ${reason}`);
+    // Secondary sync: register emitted/rectified deliverable metadata into linked property dossier
+    try {
+      const jobSnap = await getDoc(doc(db, 'organizations', orgId, 'jobs', jobId));
+      const jobData = jobSnap.exists() ? (jobSnap.data() as TechnicalJob) : null;
+      if (jobData?.propertyId) {
+        const cat = jobData.modality.startsWith('avaliacao')
+          ? 'avaliacao'
+          : jobData.modality === 'pericia' || jobData.modality === 'exame_tecnico'
+            ? 'pericia'
+            : 'vistoria';
+        const docId = makeId('pdoc');
+        await setDoc(doc(db, 'organizations', orgId, 'properties', jobData.propertyId, 'documents', docId), {
+          propertyId: jobData.propertyId,
+          name: `${report.title} (v${nextVer})`.slice(0, 200),
+          category: cat,
+          issueDate: new Date().toISOString().slice(0, 10),
+          includedDate: new Date().toISOString().slice(0, 10),
+          sourceOrigin: `Trabalho ${jobData.code || jobId}`,
+          notes: `Registrado automaticamente na ${nextStatus === 'emitido' ? 'emissão' : 'retificação'}: ${reason}`.slice(0, 1500),
+          conferenceStatus: nextStatus,
+          storageBackend: 'metadata_only',
+          jobId,
+          reportId: report.id,
+          versionNumber: nextVer,
+          statementNature: 'conclusao_tecnica',
+          createdBy: user.uid,
+          createdByName: (user.displayName || user.email || '').slice(0, 140),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await logPropertyHistory(orgId, jobData.propertyId, {
+          eventType: nextStatus === 'emitido' ? 'emissao_documento' : 'retificacao',
+          title: `Laudo ${nextStatus === 'emitido' ? 'emitido' : 'retificado'} (v${nextVer})`,
+          summary: `${report.title} — ${reason}`,
+          entityType: 'report',
+          entityId: report.id,
+          jobId,
+        });
+      }
+    } catch (syncErr) {
+      console.warn('Sincronização secundária no dossiê do imóvel ignorada:', syncErr);
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `organizations/${orgId}/jobs/${jobId}/reports/${report.id}`);
   }
@@ -1049,6 +1126,347 @@ export async function seedExplicitDemoData(orgId: string): Promise<void> {
 
   await batch.commit();
   await logAudit(orgId, 'seed_demo', 'organization', orgId, 'Dados demonstrativos explicitamente carregados pelo usuário.');
+}
+
+// --- Property Technical Dossier (Documents, Evidence, History, Snapshots) ---
+export async function logPropertyHistory(
+  orgId: string,
+  propertyId: string,
+  input: {
+    eventType: PropertyHistoryEventType;
+    title: string;
+    summary: string;
+    entityType?: string;
+    entityId?: string;
+    jobId?: string;
+  },
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !propertyId) return;
+  const eventId = makeId('his');
+  try {
+    await setDoc(
+      doc(db, 'organizations', orgId, 'properties', propertyId, 'history', eventId),
+      stripUndefined({
+        propertyId,
+        eventType: input.eventType,
+        title: input.title.slice(0, 180),
+        summary: input.summary.slice(0, 600),
+        entityType: input.entityType?.slice(0, 60),
+        entityId: input.entityId?.slice(0, 128),
+        jobId: input.jobId?.slice(0, 128),
+        actorUid: user.uid,
+        actorName: (user.displayName || user.email || '').slice(0, 140),
+        createdAt: serverTimestamp(),
+      }),
+    );
+  } catch (err) {
+    console.warn('Registro no histórico do imóvel ignorado:', err);
+  }
+}
+
+export async function listPropertyDocuments(
+  orgId: string,
+  propertyId: string,
+): Promise<PropertyDocument[]> {
+  const path = `organizations/${orgId}/properties/${propertyId}/documents`;
+  try {
+    const snap = await getDocs(collection(db, 'organizations', orgId, 'properties', propertyId, 'documents'));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<PropertyDocument, 'id'>), id: d.id }))
+      .sort((a, b) => {
+        const at = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+        const bt = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+        return bt - at;
+      });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createPropertyDocument(
+  orgId: string,
+  propertyId: string,
+  data: Omit<PropertyDocument, 'id' | 'propertyId' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+  explicitId?: string,
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Usuário não autenticado.');
+  const docId = explicitId || makeId('pdoc');
+  const path = `organizations/${orgId}/properties/${propertyId}/documents/${docId}`;
+  try {
+    await setDoc(
+      doc(db, 'organizations', orgId, 'properties', propertyId, 'documents', docId),
+      stripUndefined({
+        ...data,
+        propertyId,
+        name: data.name.trim().slice(0, 200),
+        includedDate: data.includedDate || new Date().toISOString().slice(0, 10),
+        createdBy: user.uid,
+        createdByName: (user.displayName || user.email || '').slice(0, 140),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await logAudit(orgId, 'create', 'property_document', docId, `Documento "${data.name}" incluído no imóvel ${propertyId}.`);
+    await logPropertyHistory(orgId, propertyId, {
+      eventType: 'inclusao_documento',
+      title: `Documento incluído: ${data.name}`,
+      summary: `Categoria: ${data.category} · Armazenamento: ${data.storageBackend}`,
+      entityType: 'property_document',
+      entityId: docId,
+      jobId: data.jobId,
+    });
+    return docId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePropertyDocumentMeta(
+  orgId: string,
+  propertyId: string,
+  docId: string,
+  patch: Partial<
+    Pick<
+      PropertyDocument,
+      'name' | 'category' | 'issueDate' | 'sourceOrigin' | 'notes' | 'conferenceStatus' | 'statementNature'
+    >
+  >,
+): Promise<void> {
+  const path = `organizations/${orgId}/properties/${propertyId}/documents/${docId}`;
+  try {
+    await updateDoc(doc(db, 'organizations', orgId, 'properties', propertyId, 'documents', docId), {
+      ...stripUndefined(patch as Record<string, unknown>),
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit(orgId, 'update', 'property_document', docId, `Metadados do documento atualizados.`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePropertyDocument(
+  orgId: string,
+  propertyId: string,
+  docRecord: PropertyDocument,
+): Promise<void> {
+  if (docRecord.conferenceStatus === 'emitido' || docRecord.conferenceStatus === 'retificado') {
+    throw new Error('Documentos emitidos ou retificados são imutáveis e não podem ser excluídos.');
+  }
+  const path = `organizations/${orgId}/properties/${propertyId}/documents/${docRecord.id}`;
+  try {
+    await deleteDoc(doc(db, 'organizations', orgId, 'properties', propertyId, 'documents', docRecord.id));
+    await removeOriginalFile({
+      storageBackend: docRecord.storageBackend,
+      storagePath: docRecord.storagePath,
+    });
+    await logAudit(orgId, 'delete', 'property_document', docRecord.id, `Documento "${docRecord.name}" removido do dossiê.`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function listPropertyEvidence(
+  orgId: string,
+  propertyId: string,
+): Promise<PropertyEvidence[]> {
+  const path = `organizations/${orgId}/properties/${propertyId}/evidence`;
+  try {
+    const snap = await getDocs(collection(db, 'organizations', orgId, 'properties', propertyId, 'evidence'));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<PropertyEvidence, 'id'>), id: d.id }))
+      .sort((a, b) => {
+        const at = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+        const bt = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+        return bt - at;
+      });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createPropertyEvidence(
+  orgId: string,
+  propertyId: string,
+  data: Omit<PropertyEvidence, 'id' | 'propertyId' | 'createdBy' | 'createdAt'>,
+  explicitId?: string,
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Usuário não autenticado.');
+  const evId = explicitId || makeId('ev');
+  const path = `organizations/${orgId}/properties/${propertyId}/evidence/${evId}`;
+  try {
+    await setDoc(
+      doc(db, 'organizations', orgId, 'properties', propertyId, 'evidence', evId),
+      stripUndefined({
+        ...data,
+        propertyId,
+        title: data.title.trim().slice(0, 200),
+        recordedDate: data.recordedDate || new Date().toISOString().slice(0, 10),
+        createdBy: user.uid,
+        createdByName: (user.displayName || user.email || '').slice(0, 140),
+        createdAt: serverTimestamp(),
+      }),
+    );
+    await logAudit(orgId, 'create', 'property_evidence', evId, `Evidência "${data.title}" registrada no imóvel ${propertyId}.`);
+    await logPropertyHistory(orgId, propertyId, {
+      eventType: 'inclusao_evidencia',
+      title: `Evidência registrada: ${data.title}`,
+      summary: `Tipo: ${data.kind} · Natureza: ${data.statementNature}`,
+      entityType: 'property_evidence',
+      entityId: evId,
+      jobId: data.jobId,
+    });
+    return evId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePropertyEvidence(
+  orgId: string,
+  propertyId: string,
+  evRecord: PropertyEvidence,
+): Promise<void> {
+  const path = `organizations/${orgId}/properties/${propertyId}/evidence/${evRecord.id}`;
+  try {
+    await deleteDoc(doc(db, 'organizations', orgId, 'properties', propertyId, 'evidence', evRecord.id));
+    await removeOriginalFile({
+      storageBackend: evRecord.storageBackend,
+      storagePath: evRecord.storagePath,
+    });
+    await logAudit(orgId, 'delete', 'property_evidence', evRecord.id, `Evidência "${evRecord.title}" removida.`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function listPropertyHistory(
+  orgId: string,
+  propertyId: string,
+): Promise<PropertyHistoryEvent[]> {
+  const path = `organizations/${orgId}/properties/${propertyId}/history`;
+  try {
+    const snap = await getDocs(collection(db, 'organizations', orgId, 'properties', propertyId, 'history'));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<PropertyHistoryEvent, 'id'>), id: d.id }))
+      .sort((a, b) => {
+        const at = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+        const bt = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+        return bt - at;
+      });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function listDossierSnapshots(
+  orgId: string,
+  propertyId: string,
+): Promise<DossierSnapshot[]> {
+  const path = `organizations/${orgId}/properties/${propertyId}/dossierSnapshots`;
+  try {
+    const snap = await getDocs(
+      collection(db, 'organizations', orgId, 'properties', propertyId, 'dossierSnapshots'),
+    );
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<DossierSnapshot, 'id'>), id: d.id }))
+      .sort((a, b) => (b.versionNumber ?? 0) - (a.versionNumber ?? 0));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createDossierSnapshot(
+  orgId: string,
+  propertyId: string,
+  data: {
+    versionNumber: number;
+    title: string;
+    reason?: string;
+    exportType: DossierSnapshot['exportType'];
+    selectedDocumentIds: string[];
+    selectedEvidenceIds: string[];
+    selectedJobIds: string[];
+    itemCount: number;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Usuário não autenticado.');
+  const snapId = makeId('snap');
+  const path = `organizations/${orgId}/properties/${propertyId}/dossierSnapshots/${snapId}`;
+  try {
+    await setDoc(
+      doc(db, 'organizations', orgId, 'properties', propertyId, 'dossierSnapshots', snapId),
+      stripUndefined({
+        propertyId,
+        versionNumber: data.versionNumber,
+        title: data.title.slice(0, 200),
+        reason: data.reason?.slice(0, 400),
+        exportType: data.exportType,
+        selectedDocumentIds: data.selectedDocumentIds.slice(0, 200),
+        selectedEvidenceIds: data.selectedEvidenceIds.slice(0, 200),
+        selectedJobIds: data.selectedJobIds.slice(0, 100),
+        itemCount: data.itemCount,
+        createdBy: user.uid,
+        createdByName: (user.displayName || user.email || '').slice(0, 140),
+        createdAt: serverTimestamp(),
+      }),
+    );
+    await logPropertyHistory(orgId, propertyId, {
+      eventType: 'snapshot_dossie',
+      title: `Snapshot v${data.versionNumber}: ${data.title}`,
+      summary: `Exportação (${data.exportType}) com ${data.itemCount} item(ns).`,
+      entityType: 'dossier_snapshot',
+      entityId: snapId,
+    });
+    return snapId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function listAllOrgDocuments(
+  orgId: string,
+  properties: Property[],
+): Promise<PropertyDocument[]> {
+  if (properties.length === 0) return [];
+  const results = await Promise.all(
+    properties.slice(0, 40).map(async (p) => {
+      try {
+        return await listPropertyDocuments(orgId, p.id);
+      } catch {
+        return [] as PropertyDocument[];
+      }
+    }),
+  );
+  return results.flat().sort((a, b) => {
+    const at = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+    const bt = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+    return bt - at;
+  });
+}
+
+export async function listAllOrgEvidence(
+  orgId: string,
+  properties: Property[],
+): Promise<PropertyEvidence[]> {
+  if (properties.length === 0) return [];
+  const results = await Promise.all(
+    properties.slice(0, 40).map(async (p) => {
+      try {
+        return await listPropertyEvidence(orgId, p.id);
+      } catch {
+        return [] as PropertyEvidence[];
+      }
+    }),
+  );
+  return results.flat().sort((a, b) => {
+    const at = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+    const bt = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+    return bt - at;
+  });
 }
 
 // Re-export helpers to satisfy type checks across views

@@ -146,10 +146,12 @@ service cloud.firestore {
       return data.keys().hasAll(['title', 'category', 'propertyType', 'city', 'state', 'createdBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'code', 'title', 'category', 'propertyType', 'address', 'neighborhood', 'city', 'state', 'zipCode',
-          'latitude', 'longitude', 'matricula', 'cartorio', 'inscricaoImobiliaria',
-          'landArea', 'builtArea', 'privateArea', 'constructiveStandard', 'apparentAge',
-          'conservationState', 'bedrooms', 'bathrooms', 'parkingSpaces', 'floors',
-          'infrastructure', 'surroundings', 'notes', 'coverPhotoUrl', 'clientId', 'isDemo',
+          'latitude', 'longitude', 'matricula', 'cartorio', 'inscricaoImobiliaria', 'ownerName',
+          'landArea', 'builtArea', 'privateArea', 'topography', 'constructiveStandard',
+          'structuralSystem', 'roofType', 'facadeMaterial', 'windowFrames', 'finishes', 'installations',
+          'apparentAge', 'conservationState', 'bedrooms', 'bathrooms', 'parkingSpaces', 'floors',
+          'infrastructure', 'surroundings', 'regionCharacteristics', 'fieldVerification',
+          'notes', 'coverPhotoUrl', 'clientId', 'isDemo',
           'createdBy', 'createdAt', 'updatedAt'
         ])
         && isOptStr(data, 'code', 40)
@@ -166,10 +168,18 @@ service cloud.firestore {
         && isOptStr(data, 'matricula', 60)
         && isOptStr(data, 'cartorio', 140)
         && isOptStr(data, 'inscricaoImobiliaria', 60)
+        && isOptStr(data, 'ownerName', 180)
         && isOptNum(data, 'landArea')
         && isOptNum(data, 'builtArea')
         && isOptNum(data, 'privateArea')
+        && isOptStr(data, 'topography', 160)
         && isOptStr(data, 'constructiveStandard', 60)
+        && isOptStr(data, 'structuralSystem', 200)
+        && isOptStr(data, 'roofType', 200)
+        && isOptStr(data, 'facadeMaterial', 200)
+        && isOptStr(data, 'windowFrames', 200)
+        && isOptStr(data, 'finishes', 400)
+        && isOptStr(data, 'installations', 400)
         && isOptNum(data, 'apparentAge')
         && isOptStr(data, 'conservationState', 60)
         && isOptNum(data, 'bedrooms')
@@ -178,6 +188,8 @@ service cloud.firestore {
         && isOptNum(data, 'floors')
         && isOptStr(data, 'infrastructure', 800)
         && isOptStr(data, 'surroundings', 800)
+        && isOptStr(data, 'regionCharacteristics', 800)
+        && (!( 'fieldVerification' in data ) || data.fieldVerification is map)
         && isOptStr(data, 'notes', 1500)
         && isOptStr(data, 'coverPhotoUrl', 300000)
         && isOptStr(data, 'clientId', 128)
@@ -185,6 +197,122 @@ service cloud.firestore {
         && data.createdBy is string && data.createdBy.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyDocument(data) {
+      return data.keys().hasAll(['propertyId', 'name', 'category', 'conferenceStatus', 'storageBackend', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'propertyId', 'name', 'category', 'issueDate', 'includedDate', 'sourceOrigin', 'notes',
+          'conferenceStatus', 'originalFileName', 'mimeType', 'fileSizeBytes', 'sha256',
+          'storageBackend', 'storagePath', 'jobId', 'reportId', 'versionNumber', 'previousDocId',
+          'statementNature', 'isDemo', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.propertyId is string && data.propertyId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.category in [
+          'matricula_registro', 'certidao', 'escritura', 'planta', 'projeto_arquitetonico',
+          'projeto_complementar', 'alvara_licenca', 'habite_se', 'documento_municipal',
+          'documento_ambiental', 'vistoria', 'avaliacao', 'pericia', 'laudo_parecer',
+          'memoria_calculo', 'outro'
+        ]
+        && isOptStr(data, 'issueDate', 30)
+        && isOptStr(data, 'includedDate', 30)
+        && isOptStr(data, 'sourceOrigin', 200)
+        && isOptStr(data, 'notes', 1500)
+        && data.conferenceStatus in ['conferido', 'pendente', 'inconsistente', 'rascunho', 'emitido', 'retificado']
+        && isOptStr(data, 'originalFileName', 200)
+        && isOptStr(data, 'mimeType', 120)
+        && isOptNum(data, 'fileSizeBytes')
+        && isOptStr(data, 'sha256', 80)
+        && data.storageBackend in ['firebase_storage', 'indexeddb_local', 'metadata_only']
+        && isOptStr(data, 'storagePath', 500)
+        && isOptStr(data, 'jobId', 128)
+        && isOptStr(data, 'reportId', 128)
+        && isOptNum(data, 'versionNumber')
+        && isOptStr(data, 'previousDocId', 128)
+        && (!( 'statementNature' in data ) || data.statementNature in [
+          'informacao_documental', 'declarado_terceiro', 'observacao_direta',
+          'medicao', 'hipotese', 'analise', 'conclusao_tecnica'
+        ])
+        && isOptBool(data, 'isDemo')
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && isOptStr(data, 'createdByName', 140)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyEvidence(data) {
+      return data.keys().hasAll(['propertyId', 'title', 'kind', 'statementNature', 'storageBackend', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'propertyId', 'title', 'kind', 'description', 'origin', 'recordedDate', 'statementNature',
+          'originalFileName', 'mimeType', 'fileSizeBytes', 'sha256', 'storageBackend', 'storagePath',
+          'jobId', 'findingId', 'isDemo', 'createdBy', 'createdByName', 'createdAt'
+        ])
+        && data.propertyId is string && data.propertyId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.kind in ['fotografia', 'video', 'medicao', 'documento_campo', 'registro_vistoria', 'outro']
+        && isOptStr(data, 'description', 1500)
+        && isOptStr(data, 'origin', 200)
+        && isOptStr(data, 'recordedDate', 30)
+        && data.statementNature in [
+          'informacao_documental', 'declarado_terceiro', 'observacao_direta',
+          'medicao', 'hipotese', 'analise', 'conclusao_tecnica'
+        ]
+        && isOptStr(data, 'originalFileName', 200)
+        && isOptStr(data, 'mimeType', 120)
+        && isOptNum(data, 'fileSizeBytes')
+        && isOptStr(data, 'sha256', 80)
+        && data.storageBackend in ['firebase_storage', 'indexeddb_local', 'metadata_only']
+        && isOptStr(data, 'storagePath', 500)
+        && isOptStr(data, 'jobId', 128)
+        && isOptStr(data, 'findingId', 128)
+        && isOptBool(data, 'isDemo')
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && isOptStr(data, 'createdByName', 140)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPropertyHistoryEvent(data) {
+      return data.keys().hasAll(['propertyId', 'eventType', 'title', 'summary', 'actorUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'propertyId', 'eventType', 'title', 'summary', 'entityType', 'entityId',
+          'jobId', 'actorUid', 'actorName', 'createdAt'
+        ])
+        && data.propertyId is string && data.propertyId.size() <= 128
+        && data.eventType in [
+          'criacao_imovel', 'alteracao_cadastral', 'inclusao_documento', 'inclusao_evidencia',
+          'vistoria', 'avaliacao', 'pericia', 'emissao_documento', 'retificacao',
+          'snapshot_dossie', 'atualizacao_tecnica'
+        ]
+        && data.title is string && data.title.size() <= 180
+        && data.summary is string && data.summary.size() <= 600
+        && isOptStr(data, 'entityType', 60)
+        && isOptStr(data, 'entityId', 128)
+        && isOptStr(data, 'jobId', 128)
+        && data.actorUid is string && data.actorUid == request.auth.uid
+        && isOptStr(data, 'actorName', 140)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDossierSnapshot(data) {
+      return data.keys().hasAll(['propertyId', 'versionNumber', 'title', 'exportType', 'itemCount', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'propertyId', 'versionNumber', 'title', 'reason', 'exportType',
+          'selectedDocumentIds', 'selectedEvidenceIds', 'selectedJobIds',
+          'itemCount', 'createdBy', 'createdByName', 'createdAt'
+        ])
+        && data.propertyId is string && data.propertyId.size() <= 128
+        && data.versionNumber is number && data.versionNumber >= 1
+        && data.title is string && data.title.size() <= 200
+        && isOptStr(data, 'reason', 400)
+        && data.exportType in ['zip', 'pdf_consolidado', 'documento_independente']
+        && (!( 'selectedDocumentIds' in data ) || (data.selectedDocumentIds is list && data.selectedDocumentIds.size() <= 200))
+        && (!( 'selectedEvidenceIds' in data ) || (data.selectedEvidenceIds is list && data.selectedEvidenceIds.size() <= 200))
+        && (!( 'selectedJobIds' in data ) || (data.selectedJobIds is list && data.selectedJobIds.size() <= 100))
+        && data.itemCount is number && data.itemCount >= 0
+        && data.createdBy is string && data.createdBy == request.auth.uid
+        && isOptStr(data, 'createdByName', 140)
+        && data.createdAt is timestamp;
     }
 
     function isValidJob(data) {
@@ -515,7 +643,7 @@ service cloud.firestore {
         allow delete: if isVerified() && isValidId(orgId) && isValidId(clientId) && isOrgAdmin(orgId);
       }
 
-      // Properties (urban & rural)
+      // Properties (urban & rural) + Technical Dossier subcollections
       match /properties/{propertyId} {
         allow get: if isValidId(orgId) && isValidId(propertyId) && isMember(orgId);
         allow list: if isMember(orgId);
@@ -533,12 +661,85 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'code', 'title', 'category', 'propertyType', 'address', 'neighborhood', 'city', 'state', 'zipCode',
-            'latitude', 'longitude', 'matricula', 'cartorio', 'inscricaoImobiliaria',
-            'landArea', 'builtArea', 'privateArea', 'constructiveStandard', 'apparentAge',
-            'conservationState', 'bedrooms', 'bathrooms', 'parkingSpaces', 'floors',
-            'infrastructure', 'surroundings', 'notes', 'coverPhotoUrl', 'clientId', 'updatedAt'
+            'latitude', 'longitude', 'matricula', 'cartorio', 'inscricaoImobiliaria', 'ownerName',
+            'landArea', 'builtArea', 'privateArea', 'topography', 'constructiveStandard',
+            'structuralSystem', 'roofType', 'facadeMaterial', 'windowFrames', 'finishes', 'installations',
+            'apparentAge', 'conservationState', 'bedrooms', 'bathrooms', 'parkingSpaces', 'floors',
+            'infrastructure', 'surroundings', 'regionCharacteristics', 'fieldVerification',
+            'notes', 'coverPhotoUrl', 'clientId', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isOrgAdmin(orgId);
+
+        // Property Documents (metadata only — binaries stored in Storage/local vault)
+        match /documents/{docId} {
+          allow get: if isValidId(orgId) && isValidId(propertyId) && isValidId(docId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isValidId(docId)
+            && isValidPropertyDocument(incoming())
+            && incoming().propertyId == propertyId
+            && canWriteTechnical(orgId)
+            && (isReviewerOrAdmin(orgId) || !(incoming().conferenceStatus in ['emitido', 'retificado']))
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isValidId(docId)
+            && isValidPropertyDocument(incoming())
+            && incoming().propertyId == existing().propertyId
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && !(existing().conferenceStatus in ['emitido', 'retificado'])
+            && canWriteTechnical(orgId)
+            && (isReviewerOrAdmin(orgId) || !(incoming().conferenceStatus in ['emitido', 'retificado']))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'issueDate', 'sourceOrigin', 'notes', 'conferenceStatus', 'statementNature', 'updatedAt'
+            ]);
+          allow delete: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isValidId(docId)
+            && isOrgAdmin(orgId)
+            && !(existing().conferenceStatus in ['emitido', 'retificado']);
+        }
+
+        // Property Evidence (originals preserved; immutable once registered except admin deletion)
+        match /evidence/{evId} {
+          allow get: if isValidId(orgId) && isValidId(propertyId) && isValidId(evId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isValidId(evId)
+            && isValidPropertyEvidence(incoming())
+            && incoming().propertyId == propertyId
+            && isMember(orgId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isValidId(evId) && isOrgAdmin(orgId);
+        }
+
+        // Property History Timeline (append-only)
+        match /history/{eventId} {
+          allow get: if isValidId(orgId) && isValidId(propertyId) && isValidId(eventId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isValidId(eventId)
+            && isValidPropertyHistoryEvent(incoming())
+            && incoming().propertyId == propertyId
+            && isMember(orgId)
+            && incoming().actorUid == request.auth.uid
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if false;
+        }
+
+        // Immutable Dossier Export Snapshots
+        match /dossierSnapshots/{snapId} {
+          allow get: if isValidId(orgId) && isValidId(propertyId) && isValidId(snapId) && isMember(orgId);
+          allow list: if isMember(orgId);
+          allow create: if isVerified() && isValidId(orgId) && isValidId(propertyId) && isValidId(snapId)
+            && isValidDossierSnapshot(incoming())
+            && incoming().propertyId == propertyId
+            && isMember(orgId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if false;
+        }
       }
 
       // Templates library

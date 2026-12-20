@@ -1,4 +1,4 @@
-import { ArrowRight, Building2, ClipboardCheck, FileCheck2, Plus, Scale } from 'lucide-react';
+import { ArrowRight, Building2, ClipboardCheck, FolderOpen, Plus, Scale } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   MODALITY_LABELS,
@@ -6,46 +6,54 @@ import {
   type AuditLog,
   type JobModality,
   type Professional,
+  type Property,
+  type PropertyDocument,
+  type PropertyEvidence,
   type TechnicalJob,
 } from '../types/domain';
 
 interface DashboardViewProps {
+  properties: Property[];
+  documents: PropertyDocument[];
+  evidence: PropertyEvidence[];
   jobs: TechnicalJob[];
   professionals: Professional[];
   auditLogs: AuditLog[];
   onQuickCreateJob: (modality: JobModality) => void;
   onGoToProperties: () => void;
+  onGoToDocuments: () => void;
   onOpenJob: (job: TechnicalJob) => void;
   onLoadDemo: () => Promise<void>;
   loadingDemo: boolean;
 }
 
 export function DashboardView({
+  properties,
+  documents,
+  evidence,
   jobs,
   professionals,
   auditLogs,
   onQuickCreateJob,
   onGoToProperties,
+  onGoToDocuments,
   onOpenJob,
   onLoadDemo,
   loadingDemo,
 }: DashboardViewProps) {
   const totalJobs = jobs.length;
-  const activeValuations = jobs.filter(
-    (j) =>
-      (j.modality === 'avaliacao_urbana' || j.modality === 'avaliacao_rural') &&
-      !['emitido', 'retificado'].includes(j.status),
+  const jobsInProgress = jobs.filter(
+    (j) => !['emitido', 'retificado', 'aprovado'].includes(j.status),
   ).length;
-  const activePericias = jobs.filter(
-    (j) =>
-      ['pericia', 'exame_tecnico', 'vistoria_causalidade'].includes(j.modality) &&
-      !['emitido', 'retificado'].includes(j.status),
-  ).length;
-  const scheduledInspections = jobs.filter((j) =>
-    ['planejamento', 'campo'].includes(j.status),
-  ).length;
-  const pendingReview = jobs.filter((j) => j.status === 'revisao').length;
   const completed = jobs.filter((j) => ['aprovado', 'emitido', 'retificado'].includes(j.status)).length;
+  const emittedDocs = documents.filter(
+    (d) => d.conferenceStatus === 'emitido' || d.conferenceStatus === 'retificado',
+  ).length;
+  const pendingDocs = documents.filter(
+    (d) => d.conferenceStatus === 'pendente' || d.conferenceStatus === 'inconsistente',
+  ).length;
+  const hasDemoRecords =
+    properties.some((p) => p.isDemo) || jobs.some((j) => j.isDemo) || documents.some((d) => d.isDemo);
 
   const jobsByProfessional = professionals.map((p) => ({
     name: p.name.split(' ').slice(0, 2).join(' '),
@@ -62,12 +70,12 @@ export function DashboardView({
     .slice(0, 5);
 
   const metrics = [
-    { label: 'Total de trabalhos', value: totalJobs },
-    { label: 'Avaliações em andamento', value: activeValuations },
-    { label: 'Perícias em andamento', value: activePericias },
-    { label: 'Vistorias agendadas / campo', value: scheduledInspections },
-    { label: 'Pendentes de revisão', value: pendingReview },
-    { label: 'Concluídos / emitidos', value: completed },
+    { label: 'Imóveis cadastrados', value: properties.length },
+    { label: 'Trabalhos em andamento', value: jobsInProgress },
+    { label: 'Trabalhos concluídos', value: completed },
+    { label: 'Documentos emitidos', value: emittedDocs },
+    { label: 'Pendências documentais', value: pendingDocs },
+    { label: 'Evidências preservadas', value: evidence.length },
   ];
 
   return (
@@ -77,25 +85,34 @@ export function DashboardView({
         <div>
           <h1 className="font-display text-2xl font-semibold text-slate-900">Painel operacional</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Visão consolidada de avaliações, vistorias, perícias e revisões técnicas.
+            Visão consolidada do acervo de imóveis, dossiês técnicos, trabalhos e pendências documentais.
+            {hasDemoRecords ? ' Contém registros identificados como [DEMO].' : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onQuickCreateJob('avaliacao_urbana')}
+            onClick={onGoToProperties}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Scale className="h-3.5 w-3.5" />
-            Nova avaliação
+            <Building2 className="h-3.5 w-3.5" />
+            Acervo de imóveis
           </button>
           <button
             type="button"
-            onClick={() => onQuickCreateJob('pericia')}
+            onClick={onGoToDocuments}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FileCheck2 className="h-3.5 w-3.5" />
-            Nova perícia
+            <FolderOpen className="h-3.5 w-3.5" />
+            Central de documentos
+          </button>
+          <button
+            type="button"
+            onClick={() => onQuickCreateJob('avaliacao_urbana')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Scale className="h-3.5 w-3.5" />
+            Nova avaliação
           </button>
           <button
             type="button"
@@ -104,14 +121,6 @@ export function DashboardView({
           >
             <ClipboardCheck className="h-3.5 w-3.5" />
             Nova vistoria
-          </button>
-          <button
-            type="button"
-            onClick={onGoToProperties}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Building2 className="h-3.5 w-3.5" />
-            Cadastrar imóvel
           </button>
         </div>
       </div>

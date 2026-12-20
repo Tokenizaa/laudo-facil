@@ -24,8 +24,10 @@ interface JobsListViewProps {
   properties: Property[];
   professionals: Professional[];
   onOpenJob: (job: TechnicalJob) => void;
+  onOpenPropertyDossier?: (property: Property) => void;
   onRefresh: () => Promise<void>;
   initialCreateModality?: JobModality | null;
+  initialPropertyId?: string | null;
   onClearInitialCreate?: () => void;
 }
 
@@ -37,17 +39,19 @@ export function JobsListView({
   properties,
   professionals,
   onOpenJob,
+  onOpenPropertyDossier,
   onRefresh,
   initialCreateModality,
+  initialPropertyId,
   onClearInitialCreate,
 }: JobsListViewProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | JobStatus>('all');
-  const [showModal, setShowModal] = useState(Boolean(initialCreateModality));
+  const [showModal, setShowModal] = useState(Boolean(initialCreateModality || initialPropertyId));
   const [title, setTitle] = useState('');
   const [modality, setModality] = useState<JobModality>(initialCreateModality || 'avaliacao_urbana');
   const [clientId, setClientId] = useState('');
-  const [propertyId, setPropertyId] = useState('');
+  const [propertyId, setPropertyId] = useState(initialPropertyId || '');
   const [responsibleProfId, setResponsibleProfId] = useState('');
   const [purpose, setPurpose] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -194,7 +198,20 @@ export function JobsListView({
                     <td className="px-4 py-3 text-xs text-slate-700">{MODALITY_LABELS[j.modality]}</td>
                     <td className="px-4 py-3 text-xs text-slate-600">
                       <p>{cli?.name || '—'}</p>
-                      <p className="text-slate-400">{prop?.title || '—'}</p>
+                      {prop && onOpenPropertyDossier ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenPropertyDossier(prop);
+                          }}
+                          className="text-blue-700 hover:underline cursor-pointer"
+                        >
+                          {prop.title}
+                        </button>
+                      ) : (
+                        <p className="text-slate-400">{prop?.title || '—'}</p>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs font-medium text-slate-800">{STATUS_LABELS[j.status]}</td>
                     <td className="px-4 py-3 text-right font-mono text-xs text-slate-800 tabular-nums">

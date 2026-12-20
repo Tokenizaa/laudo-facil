@@ -42,6 +42,7 @@ interface JobDetailViewProps {
   professionals: Professional[];
   templates: ReportTemplate[];
   onBack: () => void;
+  onOpenPropertyDossier?: (property: Property) => void;
   onJobUpdated: () => Promise<void>;
   onQueueChanged: () => Promise<void>;
 }
@@ -57,6 +58,7 @@ export function JobDetailView({
   professionals,
   templates,
   onBack,
+  onOpenPropertyDossier,
   onJobUpdated,
   onQueueChanged,
 }: JobDetailViewProps) {
@@ -130,7 +132,19 @@ export function JobDetailView({
             </p>
             <h1 className="font-display text-2xl font-semibold text-slate-900 mt-0.5">{job.title}</h1>
             <p className="text-xs text-slate-600 mt-1">
-              Cliente: {client?.name || 'Não vinculado'} · Imóvel: {property?.title || 'Não vinculado'} · Responsável: {responsible?.name || 'A definir'}
+              Cliente: {client?.name || 'Não vinculado'} · Imóvel:{' '}
+              {property && onOpenPropertyDossier ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenPropertyDossier(property)}
+                  className="font-medium text-blue-700 hover:underline cursor-pointer"
+                >
+                  {property.title} (abrir dossiê)
+                </button>
+              ) : (
+                property?.title || 'Não vinculado'
+              )}{' '}
+              · Responsável: {responsible?.name || 'A definir'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

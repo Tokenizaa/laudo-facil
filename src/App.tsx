@@ -2,9 +2,10 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Briefcase,
   Building2,
-  FileText,
+  FolderOpen,
   LayoutDashboard,
   LogOut,
+  Settings,
   ShieldCheck,
   Smartphone,
   Users,
@@ -13,17 +14,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { ClientsView } from './components/ClientsView';
 import { DashboardView } from './components/DashboardView';
+import { DocumentCenterView } from './components/DocumentCenterView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FieldMobileMode } from './components/FieldMobileMode';
 import { JobDetailView } from './components/JobDetailView';
 import { JobsListView } from './components/JobsListView';
 import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { PropertiesView } from './components/PropertiesView';
+import { PropertyDossierView } from './components/PropertyDossierView';
+import { SettingsView } from './components/SettingsView';
 import { TeamAndAuditView } from './components/TeamAndAuditView';
-import { TemplatesLibraryView } from './components/TemplatesLibraryView';
 import {
   fetchOrganization,
   getOrCreateUserProfile,
+  listAllOrgDocuments,
+  listAllOrgEvidence,
   listAuditLogs,
   listClients,
   listJobs,
@@ -45,27 +50,38 @@ import {
   type Organization,
   type Professional,
   type Property,
+  type PropertyDocument,
+  type PropertyEvidence,
   type ReportTemplate,
   type TechnicalJob,
 } from './types/domain';
 
 type NavKey =
   | 'dashboard'
-  | 'jobs'
-  | 'clients'
   | 'properties'
-  | 'field'
-  | 'templates'
-  | 'team';
+  | 'clients'
+  | 'jobs'
+  | 'documents'
+  | 'team'
+  | 'settings'
+  | 'field';
 
-const NAV_ITEMS: Array<{ key: NavKey; label: string; shortLabel: string; icon: typeof LayoutDashboard }> = [
-  { key: 'dashboard', label: 'Painel', shortLabel: 'Painel', icon: LayoutDashboard },
-  { key: 'jobs', label: 'Trabalhos', shortLabel: 'Trabalhos', icon: Briefcase },
-  { key: 'clients', label: 'Clientes', shortLabel: 'Clientes', icon: Users },
-  { key: 'properties', label: 'Imóveis', shortLabel: 'Imóveis', icon: Building2 },
-  { key: 'field', label: 'Modo Campo', shortLabel: 'Campo', icon: Smartphone },
-  { key: 'templates', label: 'Modelos e Normas', shortLabel: 'Modelos', icon: FileText },
-  { key: 'team', label: 'Equipe e Auditoria', shortLabel: 'Equipe', icon: ShieldCheck },
+const SIDEBAR_NAV: Array<{ key: Exclude<NavKey, 'field'>; label: string; icon: typeof LayoutDashboard }> = [
+  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { key: 'properties', label: 'Imóveis', icon: Building2 },
+  { key: 'clients', label: 'Clientes', icon: Users },
+  { key: 'jobs', label: 'Trabalhos técnicos', icon: Briefcase },
+  { key: 'documents', label: 'Central de documentos', icon: FolderOpen },
+  { key: 'team', label: 'Equipe e auditoria', icon: ShieldCheck },
+  { key: 'settings', label: 'Configurações', icon: Settings },
+];
+
+const MOBILE_NAV: Array<{ key: NavKey; shortLabel: string; icon: typeof LayoutDashboard }> = [
+  { key: 'dashboard', shortLabel: 'Painel', icon: LayoutDashboard },
+  { key: 'properties', shortLabel: 'Imóveis', icon: Building2 },
+  { key: 'documents', shortLabel: 'Documentos', icon: FolderOpen },
+  { key: 'field', shortLabel: 'Campo', icon: Smartphone },
+  { key: 'jobs', shortLabel: 'Trabalhos', icon: Briefcase },
 ];
 
 export default function App() {
@@ -77,7 +93,10 @@ export default function App() {
 
   const [nav, setNav] = useState<NavKey>('dashboard');
   const [selectedJob, setSelectedJob] = useState<TechnicalJob | null>(null);
+  const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
   const [initialCreateModality, setInitialCreateModality] = useState<JobModality | null>(null);
+  const [initialJobPropertyId, setInitialJobPropertyId] = useState<string | null>(null);
+  const [docCenterPropertyFilter, setDocCenterPropertyFilter] = useState<string | null>(null);
 
   const [clients, setClients] = useState<Client[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
@@ -86,6 +105,8 @@ export default function App() {
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [allDocuments, setAllDocuments] = useState<PropertyDocument[]>([]);
+  const [allEvidence, setAllEvidence] = useState<PropertyEvidence[]>([]);
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueueItem[]>([]);
   const [loadingOrgData, setLoadingOrgData] = useState(false);
   const [loadingDemo, setLoadingDemo] = useState(false);
@@ -151,6 +172,13 @@ export default function App() {
       setMembers(mems);
       setTemplates(tpls);
 
+      const [docs, evs] = await Promise.all([
+        listAllOrgDocuments(activeOrg.id, prop),
+        listAllOrgEvidence(activeOrg.id, prop),
+      ]);
+      setAllDocuments(docs);
+      setAllEvidence(evs);
+
       const me = mems.find((m) => m.uid === user.uid);
       const myRole = me?.role ?? 'colaborador';
       setRole(myRole);
@@ -167,8 +195,12 @@ export default function App() {
       }
 
       if (selectedJob) {
-        const updated = jbs.find((j) => j.id === selectedJob.id);
-        if (updated) setSelectedJob(updated);
+        const updatedJob = jbs.find((j) => j.id === selectedJob.id);
+        if (updatedJob) setSelectedJob(updatedJob);
+      }
+      if (selectedProperty) {
+        const updatedProp = prop.find((p) => p.id === selectedProperty.id);
+        if (updatedProp) setSelectedProperty(updatedProp);
       }
 
       await refreshQueue();
@@ -177,7 +209,7 @@ export default function App() {
     } finally {
       setLoadingOrgData(false);
     }
-  }, [activeOrg, user, selectedJob?.id, refreshQueue]);
+  }, [activeOrg, user, selectedJob?.id, selectedProperty?.id, refreshQueue]);
 
   useEffect(() => {
     if (activeOrg) {
@@ -196,6 +228,23 @@ export default function App() {
     } finally {
       setLoadingDemo(false);
     }
+  };
+
+  const openPropertyDossier = (property: Property) => {
+    setSelectedJob(null);
+    setSelectedProperty(property);
+    setNav('properties');
+  };
+
+  const openJobDetail = (job: TechnicalJob) => {
+    setSelectedProperty(null);
+    setSelectedJob(job);
+  };
+
+  const navigateTo = (key: NavKey) => {
+    setSelectedJob(null);
+    setSelectedProperty(null);
+    setNav(key);
   };
 
   if (!authReady) {
@@ -232,7 +281,11 @@ export default function App() {
 
   const activeNavLabel = selectedJob
     ? selectedJob.code || 'Trabalho técnico'
-    : NAV_ITEMS.find((n) => n.key === nav)?.label ?? 'Painel';
+    : selectedProperty
+      ? selectedProperty.code || 'Dossiê do imóvel'
+      : nav === 'field'
+        ? 'Modo campo'
+        : SIDEBAR_NAV.find((n) => n.key === nav)?.label ?? 'Dashboard';
 
   return (
     <ErrorBoundary>
@@ -246,17 +299,16 @@ export default function App() {
           </div>
 
           <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-            {NAV_ITEMS.map((item) => {
+            {SIDEBAR_NAV.map((item) => {
               const Icon = item.icon;
-              const isActive = nav === item.key && !selectedJob;
+              const isActive =
+                (nav === item.key && !selectedJob && !selectedProperty) ||
+                (item.key === 'properties' && Boolean(selectedProperty));
               return (
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => {
-                    setSelectedJob(null);
-                    setNav(item.key);
-                  }}
+                  onClick={() => navigateTo(item.key)}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-blue-700 text-white'
@@ -320,7 +372,7 @@ export default function App() {
 
           {/* Main Viewport */}
           <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
-            {loadingOrgData && jobs.length === 0 && clients.length === 0 ? (
+            {loadingOrgData && jobs.length === 0 && clients.length === 0 && properties.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
                 Sincronizando registros da organização...
               </div>
@@ -334,34 +386,60 @@ export default function App() {
                 professionals={professionals}
                 templates={templates}
                 onBack={() => setSelectedJob(null)}
+                onOpenPropertyDossier={openPropertyDossier}
                 onJobUpdated={refreshOrgData}
                 onQueueChanged={refreshQueue}
               />
+            ) : selectedProperty ? (
+              <PropertyDossierView
+                org={activeOrg}
+                role={role}
+                property={selectedProperty}
+                clients={clients}
+                jobs={jobs}
+                onBack={() => setSelectedProperty(null)}
+                onPropertyUpdated={refreshOrgData}
+                onOpenJob={openJobDetail}
+                onCreateJobForProperty={(propId, mod) => {
+                  setSelectedProperty(null);
+                  setInitialJobPropertyId(propId);
+                  setInitialCreateModality(mod);
+                  setNav('jobs');
+                }}
+                onOpenDocumentCenter={(propId) => {
+                  setSelectedProperty(null);
+                  setDocCenterPropertyFilter(propId);
+                  setNav('documents');
+                }}
+              />
             ) : nav === 'dashboard' ? (
               <DashboardView
+                properties={properties}
+                documents={allDocuments}
+                evidence={allEvidence}
                 jobs={jobs}
                 professionals={professionals}
                 auditLogs={auditLogs}
                 loadingDemo={loadingDemo}
                 onLoadDemo={handleLoadDemo}
-                onGoToProperties={() => setNav('properties')}
+                onGoToProperties={() => navigateTo('properties')}
+                onGoToDocuments={() => navigateTo('documents')}
                 onQuickCreateJob={(mod) => {
                   setInitialCreateModality(mod);
                   setNav('jobs');
                 }}
-                onOpenJob={(j) => setSelectedJob(j)}
+                onOpenJob={openJobDetail}
               />
-            ) : nav === 'jobs' ? (
-              <JobsListView
+            ) : nav === 'properties' ? (
+              <PropertiesView
                 orgId={activeOrg.id}
                 role={role}
-                jobs={jobs}
-                clients={clients}
                 properties={properties}
-                professionals={professionals}
-                initialCreateModality={initialCreateModality}
-                onClearInitialCreate={() => setInitialCreateModality(null)}
-                onOpenJob={(j) => setSelectedJob(j)}
+                clients={clients}
+                jobs={jobs}
+                documents={allDocuments}
+                evidence={allEvidence}
+                onOpenDossier={openPropertyDossier}
                 onRefresh={refreshOrgData}
               />
             ) : nav === 'clients' ? (
@@ -372,13 +450,34 @@ export default function App() {
                 jobs={jobs}
                 onRefresh={refreshOrgData}
               />
-            ) : nav === 'properties' ? (
-              <PropertiesView
+            ) : nav === 'jobs' ? (
+              <JobsListView
                 orgId={activeOrg.id}
                 role={role}
-                properties={properties}
-                clients={clients}
                 jobs={jobs}
+                clients={clients}
+                properties={properties}
+                professionals={professionals}
+                initialCreateModality={initialCreateModality}
+                initialPropertyId={initialJobPropertyId}
+                onClearInitialCreate={() => {
+                  setInitialCreateModality(null);
+                  setInitialJobPropertyId(null);
+                }}
+                onOpenJob={openJobDetail}
+                onOpenPropertyDossier={openPropertyDossier}
+                onRefresh={refreshOrgData}
+              />
+            ) : nav === 'documents' ? (
+              <DocumentCenterView
+                org={activeOrg}
+                properties={properties}
+                jobs={jobs}
+                documents={allDocuments}
+                evidence={allEvidence}
+                initialPropertyFilter={docCenterPropertyFilter}
+                onClearInitialPropertyFilter={() => setDocCenterPropertyFilter(null)}
+                onOpenPropertyDossier={openPropertyDossier}
                 onRefresh={refreshOrgData}
               />
             ) : nav === 'field' ? (
@@ -390,14 +489,7 @@ export default function App() {
                 onRefreshQueue={refreshQueue}
                 onRefreshJobs={refreshOrgData}
               />
-            ) : nav === 'templates' ? (
-              <TemplatesLibraryView
-                orgId={activeOrg.id}
-                role={role}
-                templates={templates}
-                onRefresh={refreshOrgData}
-              />
-            ) : (
+            ) : nav === 'team' ? (
               <TeamAndAuditView
                 org={activeOrg}
                 role={role}
@@ -407,29 +499,30 @@ export default function App() {
                 auditLogs={auditLogs}
                 onRefresh={refreshOrgData}
               />
+            ) : (
+              <SettingsView
+                org={activeOrg}
+                role={role}
+                templates={templates}
+                onRefresh={refreshOrgData}
+                onOpenFieldMode={() => navigateTo('field')}
+              />
             )}
           </main>
         </div>
 
-        {/* Mobile Bottom Tab Bar (5 primary destinations, compact height) */}
+        {/* Mobile Bottom Tab Bar (5 primary destinations) */}
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5">
-          {([
-            NAV_ITEMS[0],
-            NAV_ITEMS[1],
-            NAV_ITEMS[4],
-            NAV_ITEMS[3],
-            NAV_ITEMS[5],
-          ]).map((item) => {
+          {MOBILE_NAV.map((item) => {
             const Icon = item.icon;
-            const active = nav === item.key && !selectedJob;
+            const active =
+              (nav === item.key && !selectedJob && !selectedProperty) ||
+              (item.key === 'properties' && Boolean(selectedProperty));
             return (
               <button
                 key={item.key}
                 type="button"
-                onClick={() => {
-                  setSelectedJob(null);
-                  setNav(item.key);
-                }}
+                onClick={() => navigateTo(item.key)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
                   active ? 'text-blue-700' : 'text-slate-500'
                 }`}

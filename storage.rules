@@ -1,0 +1,35 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    match /organizations/{orgId}/properties/{propertyId}/{kind}/{fileName} {
+      allow read: if isSignedIn()
+        && isValidId(orgId)
+        && isValidId(propertyId)
+        && kind in ['documents', 'evidence']
+        && firestore.get(/databases/ai-studio-115300b3-bb8c-4773-aea3-6dd2b792eadd/documents/organizations/$(orgId)/members/$(request.auth.uid)).data.status == 'ativo';
+      allow write: if isSignedIn()
+        && isValidId(orgId)
+        && isValidId(propertyId)
+        && kind in ['documents', 'evidence']
+        && request.resource.size < 50 * 1024 * 1024
+        && firestore.get(/databases/ai-studio-115300b3-bb8c-4773-aea3-6dd2b792eadd/documents/organizations/$(orgId)/members/$(request.auth.uid)).data.status == 'ativo';
+      allow delete: if isSignedIn()
+        && isValidId(orgId)
+        && isValidId(propertyId)
+        && kind in ['documents', 'evidence']
+        && firestore.get(/databases/ai-studio-115300b3-bb8c-4773-aea3-6dd2b792eadd/documents/organizations/$(orgId)/members/$(request.auth.uid)).data.role == 'admin';
+    }
+  }
+}

@@ -101,6 +101,15 @@
         "matricula": { "type": "string", "maxLength": 60 },
         "cartorio": { "type": "string", "maxLength": 140 },
         "inscricaoImobiliaria": { "type": "string", "maxLength": 60 },
+        "ownerName": { "type": "string", "maxLength": 180 },
+        "topography": { "type": "string", "maxLength": 160 },
+        "structuralSystem": { "type": "string", "maxLength": 200 },
+        "roofType": { "type": "string", "maxLength": 200 },
+        "facadeMaterial": { "type": "string", "maxLength": 200 },
+        "windowFrames": { "type": "string", "maxLength": 200 },
+        "finishes": { "type": "string", "maxLength": 400 },
+        "installations": { "type": "string", "maxLength": 400 },
+        "regionCharacteristics": { "type": "string", "maxLength": 800 },
         "clientId": { "type": "string", "maxLength": 128 },
         "isDemo": { "type": "boolean" },
         "createdBy": { "type": "string", "maxLength": 128 },
@@ -108,6 +117,68 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "category", "propertyType", "city", "state", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PropertyDocument": {
+      "title": "PropertyDocument",
+      "description": "Metadados de documento do dossiê do imóvel com referência ao Storage ou cofre local.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string" },
+        "conferenceStatus": { "type": "string", "enum": ["conferido", "pendente", "inconsistente", "rascunho", "emitido", "retificado"] },
+        "storageBackend": { "type": "string", "enum": ["firebase_storage", "indexeddb_local", "metadata_only"] },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "sha256": { "type": "string", "maxLength": 80 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "name", "category", "conferenceStatus", "storageBackend", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PropertyEvidence": {
+      "title": "PropertyEvidence",
+      "description": "Evidência técnica original vinculada ao imóvel, ocorrência ou trabalho.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "kind": { "type": "string", "enum": ["fotografia", "video", "medicao", "documento_campo", "registro_vistoria", "outro"] },
+        "statementNature": { "type": "string" },
+        "storageBackend": { "type": "string", "enum": ["firebase_storage", "indexeddb_local", "metadata_only"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "title", "kind", "statementNature", "storageBackend", "createdBy", "createdAt"]
+    },
+    "PropertyHistoryEvent": {
+      "title": "PropertyHistoryEvent",
+      "description": "Linha do tempo append-only de eventos relevantes do imóvel.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string" },
+        "title": { "type": "string", "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "eventType", "title", "summary", "actorUid", "createdAt"]
+    },
+    "DossierSnapshot": {
+      "title": "DossierSnapshot",
+      "description": "Snapshot imutável de exportação/consolidação de dossiê técnico.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "maxLength": 128 },
+        "versionNumber": { "type": "number" },
+        "title": { "type": "string", "maxLength": 200 },
+        "exportType": { "type": "string", "enum": ["zip", "pdf_consolidado", "documento_independente"] },
+        "itemCount": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "versionNumber", "title", "exportType", "itemCount", "createdBy", "createdAt"]
     },
     "TechnicalJob": {
       "title": "TechnicalJob",
@@ -301,6 +372,22 @@
     "/organizations/{orgId}/properties/{propertyId}": {
       "schema": { "$ref": "Property" },
       "description": "Imóveis urbanos e rurais."
+    },
+    "/organizations/{orgId}/properties/{propertyId}/documents/{docId}": {
+      "schema": { "$ref": "PropertyDocument" },
+      "description": "Documentação imobiliária e entregáveis vinculados ao imóvel."
+    },
+    "/organizations/{orgId}/properties/{propertyId}/evidence/{evId}": {
+      "schema": { "$ref": "PropertyEvidence" },
+      "description": "Evidências técnicas originais vinculadas ao imóvel."
+    },
+    "/organizations/{orgId}/properties/{propertyId}/history/{eventId}": {
+      "schema": { "$ref": "PropertyHistoryEvent" },
+      "description": "Histórico cronológico append-only do imóvel."
+    },
+    "/organizations/{orgId}/properties/{propertyId}/dossierSnapshots/{snapId}": {
+      "schema": { "$ref": "DossierSnapshot" },
+      "description": "Snapshots imutáveis de pacotes/dossiês emitidos."
     },
     "/organizations/{orgId}/jobs/{jobId}": {
       "schema": { "$ref": "TechnicalJob" },
