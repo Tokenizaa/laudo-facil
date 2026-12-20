@@ -73,7 +73,9 @@ export function JobDetailView({
   const client = clients.find((c) => c.id === job.clientId);
   const property = properties.find((p) => p.id === job.propertyId);
   const responsible = professionals.find((p) => p.id === job.responsibleProfId);
-  const canWrite = hasPermission(role, 'valuation.execute') || hasPermission(role, 'inspection.record');
+  const canWriteValuation = hasPermission(role, 'valuation.execute');
+  const canApproveIssue = hasPermission(role, 'reports.approve_issue');
+  const canDeleteInspectionItems = role !== 'colaborador' && hasPermission(role, 'reports.edit_draft');
 
   const loadJobData = useCallback(async () => {
     setLoading(true);
@@ -139,11 +141,14 @@ export function JobDetailView({
               disabled={!hasPermission(role, 'reports.edit_draft')}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900"
             >
-              {(Object.keys(STATUS_LABELS) as JobStatus[]).map((st) => (
-                <option key={st} value={st}>
-                  {STATUS_LABELS[st]}
-                </option>
-              ))}
+              {(Object.keys(STATUS_LABELS) as JobStatus[]).map((st) => {
+                const isRestricted = st === 'aprovado' || st === 'emitido' || st === 'retificado';
+                return (
+                  <option key={st} value={st} disabled={isRestricted && !canApproveIssue}>
+                    {STATUS_LABELS[st]}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>
@@ -183,7 +188,7 @@ export function JobDetailView({
           property={property}
           samples={samples}
           calculations={calculations}
-          canWrite={canWrite}
+          canWrite={canWriteValuation}
           onRefresh={loadJobData}
         />
       ) : tab === 'vistoria' ? (
@@ -193,6 +198,7 @@ export function JobDetailView({
           inspections={inspections}
           findings={findings}
           photos={photos}
+          canDelete={canDeleteInspectionItems}
           onRefresh={loadJobData}
           onQueueChanged={onQueueChanged}
         />
@@ -217,6 +223,7 @@ export function JobDetailView({
         />
       ) : (
         <AssistantPanel
+          orgId={org.id}
           job={job}
           property={property}
           samples={samples}

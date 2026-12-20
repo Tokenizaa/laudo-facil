@@ -401,6 +401,7 @@ export default function App() {
               <TeamAndAuditView
                 org={activeOrg}
                 role={role}
+                currentUserUid={user.uid}
                 members={members}
                 professionals={professionals}
                 auditLogs={auditLogs}

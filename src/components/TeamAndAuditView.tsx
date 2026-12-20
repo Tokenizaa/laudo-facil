@@ -6,6 +6,7 @@ import {
   updateMemberRole,
   updateOrganization,
 } from '../lib/dataService';
+import { countActiveAdmins, evaluateMemberChange } from '../lib/governance';
 import { hasPermission } from '../lib/rbac';
 import {
   ROLE_LABELS,
@@ -19,21 +20,41 @@ import {
 interface TeamAndAuditViewProps {
   org: Organization;
   role: MemberRole;
+  currentUserUid?: string;
   members: OrgMember[];
   professionals: Professional[];
   auditLogs: AuditLog[];
   onRefresh: () => Promise<void>;
 }
 
+type PendingAction =
+  | {
+      kind: 'member_change';
+      member: OrgMember;
+      nextRole: MemberRole;
+      nextStatus: 'ativo' | 'suspenso';
+      title: string;
+      description: string;
+    }
+  | {
+      kind: 'delete_professional';
+      professional: Professional;
+      title: string;
+      description: string;
+    };
+
 export function TeamAndAuditView({
   org,
   role,
+  currentUserUid,
   members,
   professionals,
   auditLogs,
   onRefresh,
 }: TeamAndAuditViewProps) {
   const canManageOrg = hasPermission(role, 'org.manage');
+  const activeAdminsCount = countActiveAdmins(members);
+
   const [orgName, setOrgName] = useState(org.name);
   const [orgCnpj, setOrgCnpj] = useState(org.cnpj ?? '');
   const [orgCity, setOrgCity] = useState(org.city ?? '');
@@ -49,49 +70,126 @@ export function TeamAndAuditView({
     phone: '',
     specialties: '',
   });
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const handleSaveOrg = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateOrganization(org.id, {
-      name: orgName.trim(),
-      cnpj: orgCnpj.trim() || undefined,
-      city: orgCity.trim() || undefined,
-      state: orgState.trim() || undefined,
-    });
-    setFeedback('Dados da organização atualizados.');
-    await onRefresh();
+    try {
+      await updateOrganization(org.id, {
+        name: orgName.trim(),
+        cnpj: orgCnpj.trim() || undefined,
+        city: orgCity.trim() || undefined,
+        state: orgState.trim() || undefined,
+      });
+      setFeedback({ type: 'info', text: 'Dados da organização atualizados.' });
+      await onRefresh();
+    } catch {
+      setFeedback({ type: 'error', text: 'Não foi possível atualizar os dados da organização.' });
+    }
   };
 
   const handleAddProf = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prof.name.trim() || !prof.registrationNumber.trim()) return;
-    await saveProfessional(org.id, {
-      name: prof.name.trim(),
-      formation: prof.formation.trim(),
-      councilType: prof.councilType,
-      registrationNumber: prof.registrationNumber.trim(),
-      defaultArtRrt: prof.defaultArtRrt.trim() || undefined,
-      email: prof.email.trim() || undefined,
-      phone: prof.phone.trim() || undefined,
-      specialties: prof.specialties
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 10),
+    try {
+      await saveProfessional(org.id, {
+        name: prof.name.trim(),
+        formation: prof.formation.trim(),
+        councilType: prof.councilType,
+        registrationNumber: prof.registrationNumber.trim(),
+        defaultArtRrt: prof.defaultArtRrt.trim() || undefined,
+        email: prof.email.trim() || undefined,
+        phone: prof.phone.trim() || undefined,
+        specialties: prof.specialties
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 10),
+      });
+      setProf({
+        name: '',
+        formation: 'Engenharia Civil',
+        councilType: 'CREA',
+        registrationNumber: '',
+        defaultArtRrt: '',
+        email: '',
+        phone: '',
+        specialties: '',
+      });
+      setFeedback({ type: 'info', text: 'Profissional habilitado cadastrado.' });
+      await onRefresh();
+    } catch {
+      setFeedback({ type: 'error', text: 'Não foi possível cadastrar o profissional.' });
+    }
+  };
+
+  const requestMemberChange = (
+    member: OrgMember,
+    nextRole: MemberRole,
+    nextStatus: 'ativo' | 'suspenso',
+  ) => {
+    const check = evaluateMemberChange(members, currentUserUid, member.uid, nextRole, nextStatus);
+    if (!check.allowed) {
+      setFeedback({
+        type: 'error',
+        text: check.reason || 'Alteração administrativa não permitida.',
+      });
+      return;
+    }
+    if (!check.isSensitive) return;
+
+    const changes: string[] = [];
+    if (member.role !== nextRole) {
+      changes.push(`papel de "${ROLE_LABELS[member.role]}" para "${ROLE_LABELS[nextRole]}"`);
+    }
+    if (member.status !== nextStatus) {
+      changes.push(`status de "${member.status === 'ativo' ? 'Ativo' : 'Suspenso'}" para "${nextStatus === 'ativo' ? 'Ativo' : 'Suspenso'}"`);
+    }
+
+    setPendingAction({
+      kind: 'member_change',
+      member,
+      nextRole,
+      nextStatus,
+      title: 'Confirmar alteração administrativa',
+      description: `Você está prestes a alterar ${changes.join(' e ')} de ${member.displayName} (${member.email}). Essa ação será registrada na trilha de auditoria.`,
     });
-    setProf({
-      name: '',
-      formation: 'Engenharia Civil',
-      councilType: 'CREA',
-      registrationNumber: '',
-      defaultArtRrt: '',
-      email: '',
-      phone: '',
-      specialties: '',
-    });
-    setFeedback('Profissional habilitado cadastrado.');
-    await onRefresh();
+  };
+
+  const executePendingAction = async () => {
+    if (!pendingAction) return;
+    setConfirming(true);
+    setFeedback(null);
+    try {
+      if (pendingAction.kind === 'member_change') {
+        await updateMemberRole(
+          org.id,
+          pendingAction.member.uid,
+          pendingAction.nextRole,
+          pendingAction.nextStatus,
+        );
+        setFeedback({
+          type: 'info',
+          text: `Permissões de ${pendingAction.member.displayName} atualizadas.`,
+        });
+      } else {
+        await deleteProfessional(org.id, pendingAction.professional.id);
+        setFeedback({
+          type: 'info',
+          text: `Profissional ${pendingAction.professional.name} removido do cadastro.`,
+        });
+      }
+      setPendingAction(null);
+      await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao executar alteração administrativa.';
+      setFeedback({ type: 'error', text: msg });
+      setPendingAction(null);
+    } finally {
+      setConfirming(false);
+    }
   };
 
   return (
@@ -104,8 +202,56 @@ export function TeamAndAuditView({
       </div>
 
       {feedback && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900">
-          {feedback}
+        <div
+          role={feedback.type === 'error' ? 'alert' : 'status'}
+          className={`rounded-lg border px-4 py-2.5 text-xs font-medium ${
+            feedback.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-900'
+              : 'border-blue-200 bg-blue-50 text-blue-900'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Confirmation Dialog */}
+      {pendingAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-admin-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <h3 id="confirm-admin-title" className="text-base font-semibold text-slate-900">
+              {pendingAction.title}
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {pendingAction.description}
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={confirming}
+                onClick={() => setPendingAction(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={confirming}
+                onClick={executePendingAction}
+                className={`rounded-lg px-4 py-2 text-xs font-medium text-white cursor-pointer disabled:opacity-60 ${
+                  pendingAction.kind === 'delete_professional'
+                    ? 'bg-red-700 hover:bg-red-800'
+                    : 'bg-slate-900 hover:bg-slate-800'
+                }`}
+              >
+                {confirming ? 'Aplicando...' : 'Confirmar alteração'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -180,10 +326,15 @@ export function TeamAndAuditView({
                 {canManageOrg && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await deleteProfessional(org.id, p.id);
-                      await onRefresh();
-                    }}
+                    aria-label={`Remover profissional ${p.name}`}
+                    onClick={() =>
+                      setPendingAction({
+                        kind: 'delete_professional',
+                        professional: p,
+                        title: 'Confirmar remoção de profissional',
+                        description: `Deseja remover "${p.name}" (${p.councilType} ${p.registrationNumber}) do cadastro de profissionais habilitados? Esta ação será registrada na auditoria.`,
+                      })
+                    }
                     className="text-slate-400 hover:text-red-700 p-1 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -199,6 +350,9 @@ export function TeamAndAuditView({
       <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
         <div className="px-5 py-4 border-b border-slate-200">
           <h2 className="text-sm font-semibold text-slate-900">Membros e permissões (RBAC)</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Administradores ativos: {activeAdminsCount}. Alterações de papel ou status exigem confirmação e preservam ao menos um administrador ativo.
+          </p>
         </div>
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
@@ -210,31 +364,71 @@ export function TeamAndAuditView({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {members.map((m) => (
-              <tr key={m.uid}>
-                <td className="px-5 py-3 font-medium text-slate-900">{m.displayName}</td>
-                <td className="px-5 py-3 text-slate-600">{m.email}</td>
-                <td className="px-5 py-3">
-                  {canManageOrg ? (
-                    <select
-                      value={m.role}
-                      onChange={async (e) => {
-                        await updateMemberRole(org.id, m.uid, e.target.value as MemberRole, m.status);
-                        await onRefresh();
-                      }}
-                      className="rounded border border-slate-300 px-2 py-1 text-xs"
-                    >
-                      {(Object.keys(ROLE_LABELS) as MemberRole[]).map((r) => (
-                        <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    ROLE_LABELS[m.role]
-                  )}
-                </td>
-                <td className="px-5 py-3">{m.status === 'ativo' ? 'Ativo' : 'Suspenso'}</td>
-              </tr>
-            ))}
+            {members.map((m) => {
+              const isSelf = currentUserUid === m.uid;
+              const isLastActiveAdmin =
+                m.role === 'admin' && m.status === 'ativo' && activeAdminsCount <= 1;
+              const lockAdminControls = isSelf || isLastActiveAdmin;
+
+              return (
+                <tr key={m.uid}>
+                  <td className="px-5 py-3 font-medium text-slate-900">
+                    {m.displayName}
+                    {isSelf ? ' (você)' : ''}
+                  </td>
+                  <td className="px-5 py-3 text-slate-600">{m.email}</td>
+                  <td className="px-5 py-3">
+                    {canManageOrg ? (
+                      <select
+                        value={m.role}
+                        disabled={lockAdminControls}
+                        title={
+                          isSelf
+                            ? 'Não é permitido alterar o próprio papel.'
+                            : isLastActiveAdmin
+                              ? 'Último administrador ativo protegido.'
+                              : undefined
+                        }
+                        onChange={(e) =>
+                          requestMemberChange(m, e.target.value as MemberRole, m.status)
+                        }
+                        className="rounded border border-slate-300 px-2 py-1 text-xs disabled:bg-slate-100 disabled:text-slate-500"
+                      >
+                        {(Object.keys(ROLE_LABELS) as MemberRole[]).map((r) => (
+                          <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      ROLE_LABELS[m.role]
+                    )}
+                  </td>
+                  <td className="px-5 py-3">
+                    {canManageOrg ? (
+                      <select
+                        value={m.status}
+                        disabled={lockAdminControls}
+                        title={
+                          isSelf
+                            ? 'Não é permitido suspender a própria conta.'
+                            : isLastActiveAdmin
+                              ? 'Último administrador ativo protegido.'
+                              : undefined
+                        }
+                        onChange={(e) =>
+                          requestMemberChange(m, m.role, e.target.value as 'ativo' | 'suspenso')
+                        }
+                        className="rounded border border-slate-300 px-2 py-1 text-xs disabled:bg-slate-100 disabled:text-slate-500"
+                      >
+                        <option value="ativo">Ativo</option>
+                        <option value="suspenso">Suspenso</option>
+                      </select>
+                    ) : (
+                      m.status === 'ativo' ? 'Ativo' : 'Suspenso'
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

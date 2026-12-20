@@ -26,6 +26,7 @@ interface InspectionWorkspaceProps {
   inspections: InspectionRecord[];
   findings: InspectionFinding[];
   photos: JobPhoto[];
+  canDelete?: boolean;
   onRefresh: () => Promise<void>;
   onQueueChanged: () => Promise<void>;
 }
@@ -44,6 +45,7 @@ export function InspectionWorkspace({
   inspections,
   findings,
   photos,
+  canDelete = true,
   onRefresh,
   onQueueChanged,
 }: InspectionWorkspaceProps) {
@@ -356,17 +358,19 @@ export function InspectionWorkspace({
                   {item.technicalNote && <p className="text-xs text-slate-500">Nota: {item.technicalNote}</p>}
                   {item.measurements && <p className="text-xs font-mono text-slate-600">Medição: {item.measurements}</p>}
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await deleteFinding(orgId, job.id, item.id);
-                    await onRefresh();
-                  }}
-                  aria-label="Excluir ocorrência"
-                  className="text-slate-400 hover:text-red-700 p-1 cursor-pointer shrink-0"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {canDelete && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await deleteFinding(orgId, job.id, item.id);
+                      await onRefresh();
+                    }}
+                    aria-label="Excluir ocorrência"
+                    className="text-slate-400 hover:text-red-700 p-1 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             ))
           )}
@@ -424,16 +428,18 @@ export function InspectionWorkspace({
                     <p className="text-xs text-slate-600 mt-0.5">{p.caption}</p>
                     <p className="text-[11px] font-mono text-slate-400 mt-1">{p.takenDate}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await deletePhoto(orgId, job.id, p.id);
-                      await onRefresh();
-                    }}
-                    className="text-slate-400 hover:text-red-700 p-1 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deletePhoto(orgId, job.id, p.id);
+                        await onRefresh();
+                      }}
+                      className="text-slate-400 hover:text-red-700 p-1 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

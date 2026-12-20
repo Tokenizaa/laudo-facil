@@ -2,6 +2,7 @@ import { FileText, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { NORMATIVE_REFERENCES } from '../data/normativeReferences';
 import { saveOrgTemplate } from '../lib/dataService';
+import { auth } from '../lib/firebase';
 import { hasPermission } from '../lib/rbac';
 import { MODALITY_LABELS, type JobModality, type MemberRole, type ReportTemplate } from '../types/domain';
 
@@ -32,10 +33,18 @@ export function TemplatesLibraryView({ orgId, role, templates, onRefresh }: Temp
     setAnalyzing(true);
     setFeedback(null);
     try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setFeedback('Sessão expirada. Faça login novamente para analisar o modelo.');
+        return;
+      }
       const res = await fetch('/api/ai/analyze-template', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rawText, documentName: docName, targetModality }),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ orgId, rawText, documentName: docName, targetModality }),
       });
       const data = await res.json();
       if (!res.ok) {

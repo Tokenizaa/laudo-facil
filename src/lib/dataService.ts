@@ -33,6 +33,7 @@ import type {
   UserProfile,
 } from '../types/domain';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { evaluateMemberChange } from './governance';
 
 function makeId(prefix = 'id'): string {
   const rand =
@@ -251,6 +252,17 @@ export async function updateMemberRole(
   status: 'ativo' | 'suspenso' = 'ativo',
 ): Promise<void> {
   const path = `organizations/${orgId}/members/${memberUid}`;
+  const currentMembers = await listMembers(orgId);
+  const check = evaluateMemberChange(
+    currentMembers,
+    auth.currentUser?.uid,
+    memberUid,
+    role,
+    status,
+  );
+  if (!check.allowed) {
+    throw new Error(check.reason || 'Alteração administrativa não permitida.');
+  }
   try {
     await updateDoc(doc(db, 'organizations', orgId, 'members', memberUid), {
       role,

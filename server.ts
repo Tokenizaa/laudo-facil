@@ -5,6 +5,12 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import {
+  createAiAuthMiddleware,
+  createSlidingWindowRateLimiter,
+  safeParseJsonObject,
+  type AiAuthContext,
+} from './src/server/aiSecurity';
 
 dotenv.config();
 
@@ -38,6 +44,16 @@ REGRAS INEGOCIÁVEIS:
 7. Ao final de qualquer sugestão de redação ou análise, lembre brevemente em uma linha que o texto requer revisão e validação do responsável técnico.
 `.trim();
 
+const aiAssistAuth = createAiAuthMiddleware({
+  allowedRoles: ['admin', 'revisor', 'profissional', 'avaliador', 'perito'],
+  limiter: createSlidingWindowRateLimiter({ maxRequests: 20, windowMs: 60_000 }),
+});
+
+const aiTemplateAuth = createAiAuthMiddleware({
+  allowedRoles: ['admin'],
+  limiter: createSlidingWindowRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+});
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -47,16 +63,24 @@ async function startServer() {
     res.json({ status: 'ok', service: 'basetecnica', timestamp: new Date().toISOString() });
   });
 
-  // Technical AI assistant (strictly server-side, grounded only on provided context)
-  app.post('/api/ai/assist', async (req: Request, res: Response) => {
+  // Technical AI assistant (strictly server-side, authenticated, org/RBAC-checked & rate-limited)
+  app.post('/api/ai/assist', aiAssistAuth, async (req: Request, res: Response) => {
     try {
-      const { task, context, prompt } = req.body as {
-        task?: string;
-        context?: Record<string, unknown>;
-        prompt?: string;
-      };
+      const authCtx = res.locals.aiAuth as AiAuthContext | undefined;
+      if (!authCtx) {
+        res.status(401).json({ error: 'Contexto de autenticação ausente.' });
+        return;
+      }
 
-      if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const task = typeof body.task === 'string' ? body.task : undefined;
+      const context =
+        body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+          ? (body.context as Record<string, unknown>)
+          : undefined;
+      const prompt = typeof body.prompt === 'string' ? body.prompt : undefined;
+
+      if (!prompt || prompt.trim().length === 0) {
         res.status(400).json({ error: 'Informe uma solicitação para o assistente.' });
         return;
       }
@@ -104,25 +128,35 @@ async function startServer() {
     } catch (error: unknown) {
       console.error('Erro em /api/ai/assist:', error);
       const message = error instanceof Error ? error.message : 'Erro ao processar solicitação de IA.';
-      if (message.includes('API_KEY') || message.includes('PERMISSION_DENIED') || message.includes('403')) {
-        res.status(502).json({ error: 'Verifique a configuração de GEMINI_API_KEY no painel Settings > Secrets.' });
+      if (message.includes('API_KEY') || message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')) {
+        res.status(502).json({ error: 'Serviço de assistência indisponível. Verifique a configuração de credenciais no servidor.' });
         return;
       }
       res.status(500).json({ error: 'Não foi possível concluir a assistência técnica no momento.' });
     }
   });
 
-  // Custom Template Blueprint Analyzer (architecture for future PDF/DOCX/OCR upload)
-  app.post('/api/ai/analyze-template', async (req: Request, res: Response) => {
+  // Custom Template Blueprint Analyzer (admin-only, authenticated, org/RBAC-checked & rate-limited)
+  app.post('/api/ai/analyze-template', aiTemplateAuth, async (req: Request, res: Response) => {
     try {
-      const { rawText, documentName, targetModality } = req.body as {
-        rawText?: string;
-        documentName?: string;
-        targetModality?: string;
-      };
+      const authCtx = res.locals.aiAuth as AiAuthContext | undefined;
+      if (!authCtx) {
+        res.status(401).json({ error: 'Contexto de autenticação ausente.' });
+        return;
+      }
 
-      if (!rawText || typeof rawText !== 'string' || rawText.trim().length < 20) {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const rawText = typeof body.rawText === 'string' ? body.rawText : undefined;
+      const documentName = typeof body.documentName === 'string' ? body.documentName : undefined;
+      const targetModality = typeof body.targetModality === 'string' ? body.targetModality : undefined;
+
+      if (!rawText || rawText.trim().length < 20) {
         res.status(400).json({ error: 'Cole ao menos 20 caracteres de texto extraído do documento para análise estrutural.' });
+        return;
+      }
+
+      if (rawText.length > 24000) {
+        res.status(400).json({ error: 'O texto enviado excede o limite de 24.000 caracteres.' });
         return;
       }
 
@@ -161,12 +195,21 @@ async function startServer() {
         store: false,
       });
 
-      const rawJson = interaction.output_text?.trim() || '{}';
-      const parsed = JSON.parse(rawJson);
+      const rawJson = interaction.output_text?.trim() || '';
+      const parsed = safeParseJsonObject(rawJson);
+      if (!parsed || !Array.isArray(parsed.sections)) {
+        res.status(502).json({ error: 'O serviço de IA retornou uma estrutura inválida. Tente novamente.' });
+        return;
+      }
       res.json({ proposal: parsed });
     } catch (error: unknown) {
       console.error('Erro em /api/ai/analyze-template:', error);
-      res.status(500).json({ error: 'Falha ao analisar estrutura do documento. Verifique a disponibilidade da chave de IA.' });
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('API_KEY') || message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')) {
+        res.status(502).json({ error: 'Serviço de análise indisponível. Verifique a configuração de credenciais no servidor.' });
+        return;
+      }
+      res.status(500).json({ error: 'Falha ao analisar estrutura do documento.' });
     }
   });
 

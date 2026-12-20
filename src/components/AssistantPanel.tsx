@@ -1,5 +1,6 @@
 import { Send } from 'lucide-react';
 import { useState } from 'react';
+import { auth } from '../lib/firebase';
 import type {
   CalculationRecord,
   InspectionFinding,
@@ -9,6 +10,7 @@ import type {
 } from '../types/domain';
 
 interface AssistantPanelProps {
+  orgId: string;
   job: TechnicalJob;
   property?: Property;
   samples: MarketSample[];
@@ -24,7 +26,7 @@ const TASKS = [
   { id: 'rascunhar_conclusao', label: 'Estruturar minuta de conclusão' },
 ];
 
-export function AssistantPanel({ job, property, samples, calculations, findings }: AssistantPanelProps) {
+export function AssistantPanel({ orgId, job, property, samples, calculations, findings }: AssistantPanelProps) {
   const [task, setTask] = useState('verificar_lacunas');
   const [prompt, setPrompt] = useState(
     'Analise exclusivamente os dados cadastrados deste trabalho e liste informações ausentes ou pontos que exigem revisão técnica antes da emissão do laudo.',
@@ -41,10 +43,19 @@ export function AssistantPanel({ job, property, samples, calculations, findings 
     setResult(null);
 
     try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setError('Sessão expirada. Faça login novamente para usar o assistente técnico.');
+        return;
+      }
       const res = await fetch('/api/ai/assist', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
+          orgId,
           task,
           prompt,
           context: {

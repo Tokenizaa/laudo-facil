@@ -67,6 +67,11 @@ service cloud.firestore {
         && get(memberPath(orgId, request.auth.uid)).data.role in ['admin', 'profissional', 'avaliador', 'perito', 'revisor'];
     }
 
+    function canWriteValuation(orgId) {
+      return isMember(orgId)
+        && get(memberPath(orgId, request.auth.uid)).data.role in ['admin', 'profissional', 'avaliador', 'revisor'];
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'displayName', 'email', 'defaultOrgId', 'orgIds', 'createdAt', 'updatedAt'])
@@ -400,7 +405,7 @@ service cloud.firestore {
       return data.keys().hasAll(['actorUid', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
         && data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
         && data.actorUid is string && data.actorUid == request.auth.uid
-        && isOptStr(data, 'actorEmail', 180)
+        && (!( 'actorEmail' in data ) || (data.actorEmail is string && data.actorEmail.size() <= 180 && (data.actorEmail == '' || data.actorEmail == request.auth.token.email)))
         && data.action is string && data.action.size() <= 80
         && data.entityType is string && data.entityType.size() <= 60
         && data.entityId is string && data.entityId.size() <= 128
@@ -465,6 +470,7 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
+          && (memberUid != request.auth.uid || (incoming().role == existing().role && incoming().status == existing().status))
           && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']);
         allow delete: if isVerified() && isValidId(orgId) && isValidId(memberUid)
           && isOrgAdmin(orgId)
@@ -572,6 +578,7 @@ service cloud.firestore {
         allow create: if isVerified() && isValidId(orgId) && isValidId(jobId)
           && isValidJob(incoming())
           && canWriteTechnical(orgId)
+          && (isReviewerOrAdmin(orgId) || incoming().status in ['planejamento', 'campo', 'analise', 'revisao'])
           && incoming().createdBy == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
@@ -587,10 +594,16 @@ service cloud.firestore {
               'templateId', 'templateVersion', 'normativeEdition', 'valuationMethod', 'notes',
               'estimatedValue', 'updatedAt'
             ]))
-            || (canWriteTechnical(orgId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            || (isReviewerOrAdmin(orgId) && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'status', 'purpose', 'objective', 'referenceDate', 'dueDate', 'artRrtNumber',
               'valuationMethod', 'notes', 'estimatedValue', 'updatedAt'
             ]))
+            || (canWriteTechnical(orgId)
+              && (incoming().status in ['planejamento', 'campo', 'analise', 'revisao'] || incoming().status == existing().status)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'status', 'purpose', 'objective', 'referenceDate', 'dueDate', 'artRrtNumber',
+                'valuationMethod', 'notes', 'estimatedValue', 'updatedAt'
+              ]))
           );
         allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isOrgAdmin(orgId);
 
@@ -600,13 +613,13 @@ service cloud.firestore {
           allow list: if isMember(orgId);
           allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(sampleId)
             && isValidSample(incoming())
-            && canWriteTechnical(orgId)
+            && canWriteValuation(orgId)
             && incoming().createdBy == request.auth.uid
             && incoming().createdAt == request.time
             && incoming().updatedAt == request.time;
           allow update: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(sampleId)
             && isValidSample(incoming())
-            && canWriteTechnical(orgId)
+            && canWriteValuation(orgId)
             && incoming().createdBy == existing().createdBy
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
@@ -616,7 +629,7 @@ service cloud.firestore {
               'factorOffer', 'factorLocation', 'factorConservation', 'factorArea', 'homogenizedUnitPrice',
               'notes', 'excluded', 'exclusionReason', 'updatedAt'
             ]);
-          allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(sampleId) && canWriteTechnical(orgId);
+          allow delete: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(sampleId) && canWriteValuation(orgId);
         }
 
         // Calculations (Immutable history)
@@ -625,7 +638,7 @@ service cloud.firestore {
           allow list: if isMember(orgId);
           allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(calcId)
             && isValidCalculation(incoming())
-            && canWriteTechnical(orgId)
+            && canWriteValuation(orgId)
             && incoming().createdBy == request.auth.uid
             && incoming().createdAt == request.time;
           allow update: if false;
@@ -700,6 +713,9 @@ service cloud.firestore {
           allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(reportId)
             && isValidReport(incoming())
             && canWriteTechnical(orgId)
+            && incoming().status in ['rascunho', 'em_revisao']
+            && incoming().locked == false
+            && incoming().activeVersion == 1
             && incoming().createdBy == request.auth.uid
             && incoming().createdAt == request.time
             && incoming().updatedAt == request.time;
@@ -709,30 +725,53 @@ service cloud.firestore {
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
             && (
-              // Editing draft / in-review report while unlocked
-              (existing().locked == false && canWriteTechnical(orgId)
+              // Editing draft / in-review report while unlocked (cannot lock, bump version, approve, issue or rectify)
+              (existing().locked == false
+                && canWriteTechnical(orgId)
+                && incoming().status in ['rascunho', 'em_revisao']
+                && incoming().locked == false
+                && incoming().activeVersion == existing().activeVersion
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'title', 'sections', 'responsibleName', 'responsibleCouncil', 'artRrtNumber',
-                  'reviewerName', 'executiveSummary', 'conclusions', 'status', 'locked',
-                  'activeVersion', 'updatedAt'
+                  'reviewerName', 'executiveSummary', 'conclusions', 'status', 'updatedAt'
                 ]))
-              // Issuing / rectifying creates a new immutable version bump
-              || (isReviewerOrAdmin(orgId)
-                && incoming().status in ['emitido', 'retificado']
-                && incoming().activeVersion >= existing().activeVersion
+              // Reviewer/Admin approving an unlocked draft prior to emission
+              || (existing().locked == false
+                && isReviewerOrAdmin(orgId)
+                && incoming().status == 'aprovado'
+                && incoming().locked == false
+                && incoming().activeVersion == existing().activeVersion
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'reviewerName', 'updatedAt'
+                ]))
+              // Reviewer/Admin issuing first immutable version from unlocked report
+              || (existing().locked == false
+                && isReviewerOrAdmin(orgId)
+                && incoming().status == 'emitido'
+                && incoming().locked == true
+                && incoming().activeVersion == existing().activeVersion
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'locked', 'activeVersion', 'reviewerName', 'updatedAt'
+                ]))
+              // Reviewer/Admin rectifying a previously issued/locked report via strictly incremented version
+              || (existing().locked == true
+                && isReviewerOrAdmin(orgId)
+                && incoming().status == 'retificado'
+                && incoming().locked == true
+                && incoming().activeVersion == existing().activeVersion + 1
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'status', 'locked', 'activeVersion', 'reviewerName', 'updatedAt'
                 ]))
             );
           allow delete: if false;
 
-          // Immutable report version snapshots
+          // Immutable report version snapshots (only reviewer/admin may issue or rectify)
           match /versions/{versionId} {
             allow get: if isValidId(orgId) && isValidId(jobId) && isValidId(reportId) && isValidId(versionId) && isMember(orgId);
             allow list: if isMember(orgId);
             allow create: if isVerified() && isValidId(orgId) && isValidId(jobId) && isValidId(reportId) && isValidId(versionId)
               && isValidReportVersion(incoming())
-              && canWriteTechnical(orgId)
+              && isReviewerOrAdmin(orgId)
               && incoming().issuedBy == request.auth.uid
               && incoming().createdAt == request.time;
             allow update: if false;
